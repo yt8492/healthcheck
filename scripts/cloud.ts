@@ -53,7 +53,12 @@ async function ensureSecret() {
 
 async function auditUpload() {
   const files = gcloud(['meta', 'list-files-for-upload', '.'], true).split('\n').filter(Boolean);
-  for (const required of ['Dockerfile', 'scripts/build.mjs', 'infra/cloudbuild.yaml', 'apps/api/src/server.ts', 'apps/sync/src/cli.ts']) {
+  for (const required of ['Dockerfile', '.dockerignore', 'infra/cloudbuild.yaml', 'gradlew', 'gradle.properties',
+    'gradle/wrapper/gradle-wrapper.jar', 'gradle/wrapper/gradle-wrapper.properties',
+    'gradle/libs.versions.toml', 'settings.gradle.kts', 'build.gradle.kts', 'frontend/build.gradle.kts',
+    'backend/build.gradle.kts', 'shared/build.gradle.kts', 'docs/openapi.json',
+    'backend/src/main/kotlin/healthcheck/Application.kt', 'backend/src/main/kotlin/healthcheck/sync/SyncMain.kt',
+    'shared/src/commonMain/kotlin/healthcheck/Models.kt']) {
     if (!files.includes(required)) throw new Error(`送信対象にビルド必須ファイルがありません: ${required}`);
   }
   let privateValues: string[] = [];
@@ -186,7 +191,7 @@ async function main() {
     '--concurrency=40', '--timeout=30s', `--set-env-vars=GOOGLE_CLOUD_PROJECT=${project}`, '--port=8080']);
   await setServiceLimits();
   gcloud(['run', 'jobs', 'deploy', job, `--image=${digest}`, `--region=${region}`, `--service-account=${account('healthcheck-sync')}`,
-    '--command=node', '--args=dist/sync/cli.js,sync', '--tasks=1', '--parallelism=1', '--cpu=1', '--memory=512Mi',
+    '--command=/app/bin/backend', '--args=sync', '--tasks=1', '--parallelism=1', '--cpu=1', '--memory=512Mi',
     '--max-retries=0', '--task-timeout=540s',
     `--set-env-vars=GOOGLE_CLOUD_PROJECT=${project},GOOGLE_HEALTH_CREDENTIAL_SECRET=projects/${project}/secrets/${secret}/versions/latest`]);
   gcloud(['run', 'jobs', 'add-iam-policy-binding', job, `--region=${region}`,

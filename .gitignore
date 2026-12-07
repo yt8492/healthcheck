@@ -13,4 +13,4 @@ playwright-report/
 .DS_Store
 .gradle/
 .kotlin/
-apps/web/build/
+build/

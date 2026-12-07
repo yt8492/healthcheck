@@ -2,9 +2,19 @@
 
 Google Health APIから本人の心拍・睡眠・活動を取得し、Firestoreに90日保存する公開APIとダッシュボード。心拍は1分の平均・最小・最大から7日・30日・90日までの集計と表示、睡眠はセッション・段階・覚醒と最大90日の表示に対応しています。Cloud Runと15分ごとの定期同期を利用します。活動は歩数・距離・総消費カロリー・アクティブゾーン時間の1分値と最大90日の集計に対応します。日別生体指標は今後追加します。
 
+## Kotlinプロジェクトの構成
+
+リポジトリ直下のGradleプロジェクトを開きます。`:frontend`と`:backend`がそれぞれ`:shared`に依存します。
+
+| モジュール | 実行環境 | 担当 |
+| --- | --- | --- |
+| [shared](shared/) | Kotlin Multiplatform（JVM、Wasm） | 公開APIのデータ型、日時と粒度の検証、睡眠の集計 |
+| [frontend](frontend/) | Compose Multiplatform、Kotlin/Wasm | ダッシュボード、Ktor Client、URLと表示状態 |
+| [backend](backend/) | Kotlin/JVM、Ktor Server | 読み取りAPI、Firestore、Google Health連携、同期・集計・期限削除のCLI |
+
 ## ローカル起動
 
-Node.js 24 LTS、npm、Java 21以上が必要です。フロントエンドはCompose MultiplatformのKotlin/Wasm版で、Gradle Wrapperを同梱しています。初回ビルドではKotlin・Compose・Node.jsなどの依存ファイルを取得します。Chrome・Firefox・SafariのWasmGC対応版を対象とし、古いブラウザ向けのJSフォールバックは提供しません。
+JDK 21以上（コンテナとCIでは25）、Node.js 24、npmを使います。ビルドと起動には同じJDKを指定してください。Gradle Wrapperはルートにあります。初回ビルドではKotlin・Compose・Node.jsなどの依存ファイルを取得します。Chrome・Firefox・SafariのWasmGC対応版を対象とし、古いブラウザ向けのJSフォールバックは提供しません。
 
 ```sh
 npm ci
@@ -119,7 +129,29 @@ GOOGLE_CLOUD_PROJECT=YOUR_PROJECT_ID npm run aggregate:heart -- --from RFC3339 -
 
 移行済みの90日表示は日集計と端数部分だけを読み、毎回約2,160時間分の分値を読みません。過去90日分の上流データの取り込みは別途必要で、表示範囲を広げるだけでは未取得の記録は増えません（Issue #1）。
 
-機械可読な契約は`docs/openapi.yaml`にあります。API成功応答は30秒間キャッシュでき、エラー応答はキャッシュしません。同じCloud Runインスタンスでは、同期状態と同じ期間・粒度のFirestore読み取りも30秒間共有します。並行要求をまとめ、失敗は保持せず、心拍の期間キャッシュは粒度ごと最大16件、睡眠は最大16件、活動は長期間の分値を扱うため指標ごと最大2件です。
+### OpenAPIとSwagger UI
+
+[ルート](backend/src/main/kotlin/healthcheck/api/Routes.kt)に付けたKtorの`describe`、[APIの説明とパラメーター](backend/src/main/kotlin/healthcheck/api/ApiSpec.kt)、[共通のレスポンス型](shared/src/commonMain/kotlin/healthcheck/Models.kt)を変更したら、次のコマンドで[OpenAPI 3.1のJSON](docs/openapi.json)を更新し、差分を一緒にコミットします。生成時にFirestoreとGoogleの認証情報は使いません。
+
+```sh
+./gradlew :backend:generateOpenApi
+./gradlew :backend:checkOpenApi
+```
+
+`npm run check`と`:backend:check`でも生成結果とリポジトリ内のJSONを照合します。起動後は[Swagger UI](http://127.0.0.1:3001/api/docs)から各APIを試せます。[仕様のJSON](http://127.0.0.1:3001/api/openapi.json)はビルド時に同梱されるので、更新後はバックエンドを再ビルドして起動してください。
+
+### Kotlin移行時のレスポンス変更
+
+`/api/v1`のURLを維持しています。ダッシュボードが使う`timeseries`と`sleep`の構造はそのままです。外部で集計と状態を読む場合は次の表に従って参照先を変更してください。
+
+| API | 旧フィールド | 新フィールド |
+| --- | --- | --- |
+| `status` | 直下の`state`、`lastSuccessAt`など | `metrics["heart-rate"].state`、`metrics["heart-rate"].lastSuccessAt`など。全指標を`metrics`から取得 |
+| `summary` | 直下の`avg`、`min`、`max`、`latest`、分数 | `heart.summary`内の同名フィールド |
+| `summary` | 直下の`status`、`unit`、`aggregation`、`metric` | `heart.status`、`heart.unit`、`heart.aggregation`。心拍の識別子は`heart.status.metric` |
+| `summary` | `sleep`と`sleep.days[]`直下の`durationMinutes`、`asleepMinutes`、`stageMinutes` | `sleep.totals`と`sleep.days[].totals`内の同名フィールド |
+
+API成功応答は保存期限まで最大30秒間キャッシュでき、エラー応答はキャッシュしません。同じCloud Runインスタンスでは、同期状態と同じ期間・粒度のFirestore読み取りも30秒間共有します。並行要求をまとめ、失敗は保持せず、心拍の期間キャッシュは粒度ごと最大16件、睡眠は最大16件、活動は長期間の分値を扱うため指標ごと最大2件です。
 
 ## 睡眠の取得と表示
 
@@ -137,7 +169,7 @@ GOOGLE_CLOUD_PROJECT=YOUR_PROJECT_ID npm run sync
 - `sleepSessions/<不透明なID>`：開始・終了、JSTの起床日、昼寝の区分、正規化した段階と内訳。本人識別子を含む元のリソース名は保存しません。`stages`はインデックスから除外します。
 - `syncState/sleep`、`jobLease/sleep`：心拍とは独立した取得状態とロック。成功した取得範囲は`completedRanges`へ結合し、空でも取得済みとして記録します。権限・通信・保存の失敗は既存値と成功時刻を保持します。APIの`coverage`と画面で未取得・一部取得・取得済みを区別します。表示期間後に終了する睡眠も必要なので、取得済みの判定には表示開始から最終成功時点までの終了日時範囲を使います。
 - 短い覚醒・離床は和集合を取り、主段階を分割して覚醒として1回だけ計上します。`ASLEEP`と`LIGHT/DEEP/REM`を睡眠、`RESTLESS`を別区分とし、未提供の段階は`unknown`です。段階が一切不明なら睡眠時間は`null`です。上流の丸め済みsummaryを加算せず、正規化した区間長から計算します。
-- 公開APIは`startTime < to && endTime > from`の重なりで検索します。睡眠とsummaryは直近90日までの期間に対応します。睡眠は50件固定のページングで、`nextCursor`が`null`になるまで**同じfrom/to**で取得します。cursorは期間に紐付きます。心拍のtimeseriesは従来どおり最大4,096分です。
+- 公開APIは`startTime < to && endTime > from`の重なりで検索します。睡眠とsummaryは直近90日までの期間に対応します。睡眠は50件固定のページングで、`nextCursor`が`null`になるまで**同じfrom/to**で取得します。cursorは期間に紐付きます。心拍のtimeseriesは粒度を問わず最大4,096区間です。
 - summaryの睡眠内訳は表示期間との重なりだけを計算し、日別の対応付けは元セッションのJST起床日を使います。睡眠APIの詳細はセッション全体の実際の開始・終了・段階です。
 - 睡眠の保存期限は**終了日時から90日**です。期限を過ぎたセッションはAPIで除外し、同期・削除処理で物理削除します。開始だけが期限より前のセッションは詳細を保ちます。
 
@@ -147,7 +179,7 @@ GOOGLE_CLOUD_PROJECT=YOUR_PROJECT_ID npm run sync
 
 ## 検証・ビルド
 
-`check`と`test`はTypeScript側とCompose Web側の両方を対象にします。KotlinのブラウザテストにはChrome/Chromiumが必要です。macOSの標準位置にあるGoogle Chromeは自動検出し、その他の環境では`CHROME_BIN`で実行ファイルを指定します。
+`npm run check`は運用スクリプトとE2Eの型、OpenAPIの差分、Compose Webのコンパイルを確認します。`npm test`は共通処理をJVMとWasmの両方で実行し、KtorとCompose Webもテストします。KotlinのブラウザテストにはChrome/Chromiumが必要です。macOSの標準位置にあるGoogle Chromeは自動検出し、その他の環境では`CHROME_BIN`で実行ファイルを指定します。
 
 ```sh
 npm run check
@@ -162,15 +194,15 @@ npm run build
 GOOGLE_CLOUD_PROJECT=demo-healthcheck FIRESTORE_EMULATOR_HOST=127.0.0.1:8080 PORT=3001 npm start
 ```
 
-`npm run build:api`はAPIと同期CLIだけ、`npm run build:web`はCompose Webだけをビルドします。`npm run build`は両方を生成します。Webの成果物は`dist/web`です。開発用の`npm run dev`はAPIとGradleの継続ビルドを同時に起動し、画面からの`/api`リクエストをAPIへ中継します。
+`npm run build:api`（`./gradlew :backend:installDist`）はAPIと同期CLIを`backend/build/install/backend`に、`npm run build:web`はCompose Webだけをビルドします。`npm run build`は両方を生成します。`npm start`でビルド済みのAPIと画面を同じポートで起動できます。Webの成果物は`dist/web`です。開発用の`npm run dev`はAPIとGradleの継続ビルドを同時に起動し、画面からの`/api`リクエストをAPIへ中継します。
 
-Cloud Run向けに`Dockerfile`を用意しています。コンテナは`build:api`で生成したAPIと同期CLIだけを含み、ダッシュボードはFirebase Hostingから配信します。Serviceは`dist/api/server.js`、Jobは`dist/sync/cli.js sync`を実行します。同期プロセスは`GOOGLE_HEALTH_CREDENTIAL_SECRET=projects/…/secrets/…/versions/latest`で`{client_id,client_secret,refresh_token}`のJSONを読み取ります。閲覧用プロセスはFirestoreの読み取り専用で、この秘密への権限を持ちません。
+Cloud Run向けに`Dockerfile`を用意しています。コンテナはGradleの`:backend:installDist`で生成したAPIと同期CLIを含み、ダッシュボードはFirebase Hostingから配信します。Serviceは`/app/bin/backend`、Jobは`/app/bin/backend sync`を実行します。同期プロセスは`GOOGLE_HEALTH_CREDENTIAL_SECRET=projects/…/secrets/…/versions/latest`で`{client_id,client_secret,refresh_token}`のJSONを読み取ります。閲覧用プロセスはFirestoreの読み取り専用で、この秘密への権限を持ちません。
 
 ## Compose Web
 
-`apps/web`は独立したGradleプロジェクトです。画面、心拍の折れ線と最小〜最大の帯、活動の棒グラフ、睡眠タイムラインをComposeで描画します。既存のJSON API、`from/to/resolution/activityMetric`のURL、JSTの日付境界を利用します。睡眠の全ページ取得が成功するまで合計を表示せず、欠損・未知の値と0を区別します。
+`:frontend`はCompose Webのモジュールです。画面、心拍の折れ線と最小〜最大の帯、活動の棒グラフ、睡眠タイムラインをComposeで描画します。既存のJSON API、`from/to/resolution/activityMetric`のURL、JSTの日付境界を利用します。睡眠の全ページ取得が成功するまで合計を表示せず、欠損・未知の値と0を区別します。
 
-日本語にはNoto Sans JPの可変フォントを同梱しています。通常・中太・太字のフォント登録を完了してから画面を表示し、フォント取得失敗時は再読み込みを案内します。フォント本体とOFLライセンスは`apps/web/src/commonMain/composeResources`にあります。表示に使う日本語を外部フォントサービスから取得する必要はありません。読み上げ向けの追加対応は対象外です。
+日本語にはNoto Sans JPの可変フォントを同梱しています。通常・中太・太字のフォント登録を完了してから画面を表示し、フォント取得失敗時は再読み込みを案内します。フォント本体とOFLライセンスは`frontend/src/commonMain/composeResources`にあります。表示に使う日本語を外部フォントサービスから取得する必要はありません。読み上げ向けの追加対応は対象外です。
 
 Kotlinのテストは期間境界・URL互換・欠損・睡眠集計・APIページングを検証します。Playwrightではビルド済みのWasmを使い、デスクトップとモバイル幅で期間変更・履歴・入力・グラフ・再試行・フォント読み込みを検証します。
 

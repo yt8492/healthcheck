@@ -1,0 +1,1215 @@
+{
+    "openapi": "3.1.0",
+    "info": {
+        "title": "Healthcheck API",
+        "version": "0.5.0",
+        "description": "日時はタイムゾーン付きRFC 3339。活動と心拍は直近90日、睡眠は終了時刻から90日。"
+    },
+    "paths": {
+        "/api/v1/health": {
+            "get": {
+                "operationId": "getHealth",
+                "summary": "DBや同期状態に依存しないプロセスの稼働確認",
+                "responses": {
+                    "200": {
+                        "description": "起動済み",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/HealthResponse"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/status": {
+            "get": {
+                "operationId": "getStatus",
+                "summary": "指標ごとの同期状態、最終成功時刻と最新測定時刻",
+                "responses": {
+                    "200": {
+                        "description": "取得成功。欠損や不明な値はnull。",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/StatusResponse"
+                                }
+                            }
+                        }
+                    },
+                    "503": {
+                        "description": "保存データの読み取りに失敗",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorResponse"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/timeseries": {
+            "get": {
+                "operationId": "getTimeseries",
+                "summary": "心拍または活動の時系列と集計",
+                "description": "心拍は有効な分平均の算術平均。活動は既知値だけの合計で、0・値省略・欠損を区別する。最大4096区間。日境界はJST。autoは心拍で24時間・7日・30日、活動で2日・14日を境に粒度を切り替える。",
+                "parameters": [
+                    {
+                        "name": "from",
+                        "in": "query",
+                        "description": "開始時刻を含む。toと同時に分境界で指定。両方省略すると直近24時間。",
+                        "schema": {
+                            "type": "string",
+                            "format": "date-time"
+                        }
+                    },
+                    {
+                        "name": "to",
+                        "in": "query",
+                        "description": "終了時刻を含まない。完了した分まで、保存期間は直近90日。",
+                        "schema": {
+                            "type": "string",
+                            "format": "date-time"
+                        }
+                    },
+                    {
+                        "name": "metric",
+                        "in": "query",
+                        "schema": {
+                            "type": "string",
+                            "default": "heart-rate",
+                            "enum": [
+                                "heart-rate",
+                                "steps",
+                                "distance",
+                                "total-calories",
+                                "active-zone-minutes"
+                            ]
+                        }
+                    },
+                    {
+                        "name": "resolution",
+                        "in": "query",
+                        "description": "5mは心拍のみ",
+                        "schema": {
+                            "type": "string",
+                            "default": "auto",
+                            "enum": [
+                                "auto",
+                                "1m",
+                                "5m",
+                                "1h",
+                                "1d"
+                            ]
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "取得成功。欠損や不明な値はnull。",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "oneOf": [
+                                        {
+                                            "$ref": "#/components/schemas/HeartResponse"
+                                        },
+                                        {
+                                            "$ref": "#/components/schemas/ActivityResponse"
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "期間・指標・粒度・件数上限・カーソルの指定が不正",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorResponse"
+                                }
+                            }
+                        }
+                    },
+                    "503": {
+                        "description": "保存データの読み取りに失敗",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorResponse"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/sleep": {
+            "get": {
+                "operationId": "getSleep",
+                "summary": "期間と重なる睡眠を終了時刻・ID順で取得",
+                "description": "終了から90日以内のセッション全体を最大50件返す。nextCursorがnullになるまで同じ期間で取得する。",
+                "parameters": [
+                    {
+                        "name": "from",
+                        "in": "query",
+                        "description": "開始時刻を含む。toと同時に分境界で指定。両方省略すると直近24時間。",
+                        "schema": {
+                            "type": "string",
+                            "format": "date-time"
+                        }
+                    },
+                    {
+                        "name": "to",
+                        "in": "query",
+                        "description": "終了時刻を含まない。完了した分まで、保存期間は直近90日。",
+                        "schema": {
+                            "type": "string",
+                            "format": "date-time"
+                        }
+                    },
+                    {
+                        "name": "cursor",
+                        "in": "query",
+                        "description": "前の応答のnextCursor",
+                        "schema": {
+                            "type": "string",
+                            "maxLength": 1024
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "取得成功。欠損や不明な値はnull。",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/SleepResponse"
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "期間・指標・粒度・件数上限・カーソルの指定が不正",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorResponse"
+                                }
+                            }
+                        }
+                    },
+                    "503": {
+                        "description": "保存データの読み取りに失敗",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorResponse"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/summary": {
+            "get": {
+                "operationId": "getSummary",
+                "summary": "心拍、睡眠、活動4指標の集計と同期状態",
+                "description": "睡眠は指定期間と重なる時間を、元セッションのJST起床日に集計する。",
+                "parameters": [
+                    {
+                        "name": "from",
+                        "in": "query",
+                        "description": "開始時刻を含む。toと同時に分境界で指定。両方省略すると直近24時間。",
+                        "schema": {
+                            "type": "string",
+                            "format": "date-time"
+                        }
+                    },
+                    {
+                        "name": "to",
+                        "in": "query",
+                        "description": "終了時刻を含まない。完了した分まで、保存期間は直近90日。",
+                        "schema": {
+                            "type": "string",
+                            "format": "date-time"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "取得成功。欠損や不明な値はnull。",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/SummaryResponse"
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "期間・指標・粒度・件数上限・カーソルの指定が不正",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorResponse"
+                                }
+                            }
+                        }
+                    },
+                    "503": {
+                        "description": "保存データの読み取りに失敗",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorResponse"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    },
+    "components": {
+        "schemas": {
+            "HealthResponse": {
+                "type": "object",
+                "title": "HealthResponse",
+                "required": [
+                    "ok"
+                ],
+                "properties": {
+                    "ok": {
+                        "type": "boolean"
+                    }
+                }
+            },
+            "TimeRange": {
+                "type": [
+                    "object",
+                    "null"
+                ],
+                "title": "TimeRange",
+                "required": [
+                    "from",
+                    "to"
+                ],
+                "properties": {
+                    "from": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "to": {
+                        "type": "string",
+                        "format": "date-time"
+                    }
+                }
+            },
+            "TimeRange2": {
+                "type": "object",
+                "title": "TimeRange2",
+                "required": [
+                    "from",
+                    "to"
+                ],
+                "properties": {
+                    "from": {
+                        "type": "string"
+                    },
+                    "to": {
+                        "type": "string"
+                    }
+                }
+            },
+            "SyncError": {
+                "type": [
+                    "object",
+                    "null"
+                ],
+                "title": "SyncError",
+                "required": [
+                    "code",
+                    "at"
+                ],
+                "properties": {
+                    "code": {
+                        "type": "string",
+                        "enum": [
+                            "reauth-required",
+                            "access-denied",
+                            "upstream-unavailable",
+                            "invalid-upstream-data",
+                            "storage-error"
+                        ]
+                    },
+                    "at": {
+                        "type": "string",
+                        "format": "date-time"
+                    }
+                }
+            },
+            "PublicStatus": {
+                "type": "object",
+                "title": "PublicStatus",
+                "required": [
+                    "state",
+                    "environment",
+                    "metric",
+                    "sourceFamily",
+                    "retentionDays",
+                    "lastRange",
+                    "lastSuccessAt",
+                    "lastAttemptAt",
+                    "dataThrough",
+                    "error"
+                ],
+                "properties": {
+                    "state": {
+                        "type": "string",
+                        "enum": [
+                            "ok",
+                            "not-synced",
+                            "delayed",
+                            "error"
+                        ]
+                    },
+                    "environment": {
+                        "type": "string",
+                        "enum": [
+                            "emulator",
+                            "production"
+                        ]
+                    },
+                    "metric": {
+                        "type": "string",
+                        "enum": [
+                            "heart-rate",
+                            "sleep",
+                            "steps",
+                            "distance",
+                            "total-calories",
+                            "active-zone-minutes"
+                        ]
+                    },
+                    "sourceFamily": {
+                        "type": "string"
+                    },
+                    "retentionDays": {
+                        "type": "integer"
+                    },
+                    "lastRange": {
+                        "$ref": "#/components/schemas/TimeRange"
+                    },
+                    "completedRanges": {
+                        "type": [
+                            "array",
+                            "null"
+                        ],
+                        "items": {
+                            "type": "object",
+                            "allOf": [
+                                {
+                                    "$ref": "#/components/schemas/TimeRange2"
+                                }
+                            ]
+                        }
+                    },
+                    "lastSuccessAt": {
+                        "type": [
+                            "string",
+                            "null"
+                        ],
+                        "format": "date-time"
+                    },
+                    "lastAttemptAt": {
+                        "type": [
+                            "string",
+                            "null"
+                        ],
+                        "format": "date-time"
+                    },
+                    "dataThrough": {
+                        "type": [
+                            "string",
+                            "null"
+                        ],
+                        "format": "date-time"
+                    },
+                    "error": {
+                        "$ref": "#/components/schemas/SyncError"
+                    }
+                }
+            },
+            "StatusResponse": {
+                "type": "object",
+                "title": "StatusResponse",
+                "required": [
+                    "metrics"
+                ],
+                "properties": {
+                    "metrics": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "$ref": "#/components/schemas/PublicStatus"
+                        }
+                    }
+                }
+            },
+            "ApiError": {
+                "type": "object",
+                "title": "ApiError",
+                "required": [
+                    "code",
+                    "message"
+                ],
+                "properties": {
+                    "code": {
+                        "type": "string"
+                    },
+                    "message": {
+                        "type": "string"
+                    }
+                }
+            },
+            "ErrorResponse": {
+                "type": "object",
+                "title": "ErrorResponse",
+                "required": [
+                    "error"
+                ],
+                "properties": {
+                    "error": {
+                        "$ref": "#/components/schemas/ApiError"
+                    }
+                }
+            },
+            "HeartValue": {
+                "type": [
+                    "object",
+                    "null"
+                ],
+                "title": "HeartValue",
+                "required": [
+                    "avg",
+                    "min",
+                    "max"
+                ],
+                "properties": {
+                    "avg": {
+                        "type": "number"
+                    },
+                    "min": {
+                        "type": "number"
+                    },
+                    "max": {
+                        "type": "number"
+                    }
+                }
+            },
+            "HeartBucket": {
+                "type": "object",
+                "title": "HeartBucket",
+                "required": [
+                    "time",
+                    "to",
+                    "value",
+                    "sum",
+                    "availableMinutes",
+                    "totalMinutes"
+                ],
+                "properties": {
+                    "time": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "to": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "value": {
+                        "$ref": "#/components/schemas/HeartValue"
+                    },
+                    "sum": {
+                        "type": "number"
+                    },
+                    "availableMinutes": {
+                        "type": "integer"
+                    },
+                    "totalMinutes": {
+                        "type": "integer"
+                    }
+                }
+            },
+            "LatestHeart": {
+                "type": [
+                    "object",
+                    "null"
+                ],
+                "title": "LatestHeart",
+                "required": [
+                    "time",
+                    "avg"
+                ],
+                "properties": {
+                    "time": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "avg": {
+                        "type": "number"
+                    }
+                }
+            },
+            "HeartSummary": {
+                "type": "object",
+                "title": "HeartSummary",
+                "required": [
+                    "avg",
+                    "min",
+                    "max",
+                    "availableMinutes",
+                    "totalMinutes",
+                    "latest"
+                ],
+                "properties": {
+                    "avg": {
+                        "type": [
+                            "number",
+                            "null"
+                        ]
+                    },
+                    "min": {
+                        "type": [
+                            "number",
+                            "null"
+                        ]
+                    },
+                    "max": {
+                        "type": [
+                            "number",
+                            "null"
+                        ]
+                    },
+                    "availableMinutes": {
+                        "type": "integer"
+                    },
+                    "totalMinutes": {
+                        "type": "integer"
+                    },
+                    "latest": {
+                        "$ref": "#/components/schemas/LatestHeart"
+                    }
+                }
+            },
+            "HeartResponse": {
+                "type": "object",
+                "title": "HeartResponse",
+                "required": [
+                    "metric",
+                    "unit",
+                    "aggregation",
+                    "from",
+                    "to",
+                    "resolution",
+                    "points",
+                    "summary",
+                    "status"
+                ],
+                "properties": {
+                    "metric": {
+                        "type": "string",
+                        "enum": [
+                            "heart-rate"
+                        ]
+                    },
+                    "unit": {
+                        "type": "string"
+                    },
+                    "aggregation": {
+                        "type": "string"
+                    },
+                    "from": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "to": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "resolution": {
+                        "type": "string",
+                        "enum": [
+                            "1m",
+                            "5m",
+                            "1h",
+                            "1d"
+                        ]
+                    },
+                    "points": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/HeartBucket"
+                        },
+                        "maxItems": 4096
+                    },
+                    "summary": {
+                        "$ref": "#/components/schemas/HeartSummary"
+                    },
+                    "status": {
+                        "$ref": "#/components/schemas/PublicStatus"
+                    }
+                }
+            },
+            "ActivityBucket": {
+                "type": "object",
+                "title": "ActivityBucket",
+                "required": [
+                    "from",
+                    "to",
+                    "total",
+                    "availableMinutes",
+                    "omittedMinutes",
+                    "missingMinutes",
+                    "totalMinutes"
+                ],
+                "properties": {
+                    "from": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "to": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "total": {
+                        "type": [
+                            "number",
+                            "null"
+                        ]
+                    },
+                    "availableMinutes": {
+                        "type": "integer"
+                    },
+                    "omittedMinutes": {
+                        "type": "integer"
+                    },
+                    "missingMinutes": {
+                        "type": "integer"
+                    },
+                    "totalMinutes": {
+                        "type": "integer"
+                    }
+                }
+            },
+            "ActivityDay": {
+                "type": "object",
+                "title": "ActivityDay",
+                "required": [
+                    "from",
+                    "to",
+                    "omittedMinutes",
+                    "missingMinutes",
+                    "date",
+                    "total",
+                    "availableMinutes",
+                    "totalMinutes",
+                    "partialDay"
+                ],
+                "properties": {
+                    "from": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "to": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "omittedMinutes": {
+                        "type": "integer"
+                    },
+                    "missingMinutes": {
+                        "type": "integer"
+                    },
+                    "date": {
+                        "type": "string",
+                        "format": "date"
+                    },
+                    "total": {
+                        "type": [
+                            "number",
+                            "null"
+                        ]
+                    },
+                    "availableMinutes": {
+                        "type": "integer"
+                    },
+                    "totalMinutes": {
+                        "type": "integer"
+                    },
+                    "partialDay": {
+                        "type": "boolean"
+                    }
+                }
+            },
+            "ActivitySummary": {
+                "type": "object",
+                "title": "ActivitySummary",
+                "required": [
+                    "total",
+                    "availableMinutes",
+                    "omittedMinutes",
+                    "missingMinutes",
+                    "totalMinutes",
+                    "days"
+                ],
+                "properties": {
+                    "total": {
+                        "type": [
+                            "number",
+                            "null"
+                        ]
+                    },
+                    "availableMinutes": {
+                        "type": "integer"
+                    },
+                    "omittedMinutes": {
+                        "type": "integer"
+                    },
+                    "missingMinutes": {
+                        "type": "integer"
+                    },
+                    "totalMinutes": {
+                        "type": "integer"
+                    },
+                    "days": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/ActivityDay"
+                        }
+                    }
+                }
+            },
+            "ActivityResponse": {
+                "type": "object",
+                "title": "ActivityResponse",
+                "required": [
+                    "from",
+                    "to",
+                    "metric",
+                    "unit",
+                    "aggregation",
+                    "resolution",
+                    "points",
+                    "summary",
+                    "status",
+                    "coverage"
+                ],
+                "properties": {
+                    "from": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "to": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "metric": {
+                        "type": "string",
+                        "enum": [
+                            "steps",
+                            "distance",
+                            "total-calories",
+                            "active-zone-minutes"
+                        ]
+                    },
+                    "unit": {
+                        "type": "string"
+                    },
+                    "aggregation": {
+                        "type": "string"
+                    },
+                    "resolution": {
+                        "type": "string",
+                        "enum": [
+                            "1m",
+                            "1h",
+                            "1d"
+                        ]
+                    },
+                    "points": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/ActivityBucket"
+                        },
+                        "maxItems": 4096
+                    },
+                    "summary": {
+                        "$ref": "#/components/schemas/ActivitySummary"
+                    },
+                    "status": {
+                        "$ref": "#/components/schemas/PublicStatus"
+                    },
+                    "coverage": {
+                        "type": "string",
+                        "enum": [
+                            "fetched",
+                            "partial",
+                            "not-fetched"
+                        ]
+                    }
+                }
+            },
+            "SleepStage": {
+                "type": "object",
+                "title": "SleepStage",
+                "required": [
+                    "startTime",
+                    "endTime",
+                    "type"
+                ],
+                "properties": {
+                    "startTime": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "endTime": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "type": {
+                        "type": "string",
+                        "enum": [
+                            "awake",
+                            "light",
+                            "deep",
+                            "rem",
+                            "asleep",
+                            "restless",
+                            "unknown"
+                        ]
+                    }
+                }
+            },
+            "SleepSession": {
+                "type": "object",
+                "title": "SleepSession",
+                "required": [
+                    "id",
+                    "startTime",
+                    "endTime",
+                    "wakeDate",
+                    "type",
+                    "nap",
+                    "stages",
+                    "durationMinutes",
+                    "asleepMinutes",
+                    "stageMinutes"
+                ],
+                "properties": {
+                    "id": {
+                        "type": "string",
+                        "pattern": "^[a-f0-9]{64}$"
+                    },
+                    "startTime": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "endTime": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "wakeDate": {
+                        "type": "string",
+                        "format": "date"
+                    },
+                    "type": {
+                        "type": "string",
+                        "enum": [
+                            "stages",
+                            "classic",
+                            "unknown"
+                        ]
+                    },
+                    "nap": {
+                        "type": [
+                            "boolean",
+                            "null"
+                        ]
+                    },
+                    "stages": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/SleepStage"
+                        }
+                    },
+                    "durationMinutes": {
+                        "type": "number"
+                    },
+                    "asleepMinutes": {
+                        "type": [
+                            "number",
+                            "null"
+                        ]
+                    },
+                    "stageMinutes": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "type": "number"
+                        }
+                    }
+                }
+            },
+            "SleepResponse": {
+                "type": "object",
+                "title": "SleepResponse",
+                "required": [
+                    "from",
+                    "to",
+                    "metric",
+                    "unit",
+                    "sessions",
+                    "nextCursor",
+                    "status",
+                    "coverage"
+                ],
+                "properties": {
+                    "from": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "to": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "metric": {
+                        "type": "string",
+                        "enum": [
+                            "sleep"
+                        ]
+                    },
+                    "unit": {
+                        "type": "string"
+                    },
+                    "sessions": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/SleepSession"
+                        },
+                        "maxItems": 50
+                    },
+                    "nextCursor": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "status": {
+                        "$ref": "#/components/schemas/PublicStatus"
+                    },
+                    "coverage": {
+                        "type": "string",
+                        "enum": [
+                            "fetched",
+                            "partial",
+                            "not-fetched"
+                        ]
+                    }
+                }
+            },
+            "HeartReport": {
+                "type": "object",
+                "title": "HeartReport",
+                "required": [
+                    "unit",
+                    "aggregation",
+                    "summary",
+                    "status"
+                ],
+                "properties": {
+                    "unit": {
+                        "type": "string"
+                    },
+                    "aggregation": {
+                        "type": "string"
+                    },
+                    "summary": {
+                        "$ref": "#/components/schemas/HeartSummary"
+                    },
+                    "status": {
+                        "$ref": "#/components/schemas/PublicStatus"
+                    }
+                }
+            },
+            "SleepTotals": {
+                "type": "object",
+                "title": "SleepTotals",
+                "required": [
+                    "durationMinutes",
+                    "asleepMinutes",
+                    "stageMinutes"
+                ],
+                "properties": {
+                    "durationMinutes": {
+                        "type": "number"
+                    },
+                    "asleepMinutes": {
+                        "type": [
+                            "number",
+                            "null"
+                        ]
+                    },
+                    "stageMinutes": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "type": "number"
+                        }
+                    }
+                }
+            },
+            "DailySleepReport": {
+                "type": "object",
+                "title": "DailySleepReport",
+                "required": [
+                    "date",
+                    "sessionCount",
+                    "totals"
+                ],
+                "properties": {
+                    "date": {
+                        "type": "string",
+                        "format": "date"
+                    },
+                    "sessionCount": {
+                        "type": "integer"
+                    },
+                    "totals": {
+                        "$ref": "#/components/schemas/SleepTotals"
+                    }
+                }
+            },
+            "SleepReport": {
+                "type": "object",
+                "title": "SleepReport",
+                "required": [
+                    "unit",
+                    "sessionCount",
+                    "totals",
+                    "days",
+                    "status",
+                    "coverage"
+                ],
+                "properties": {
+                    "unit": {
+                        "type": "string"
+                    },
+                    "sessionCount": {
+                        "type": "integer"
+                    },
+                    "totals": {
+                        "$ref": "#/components/schemas/SleepTotals"
+                    },
+                    "days": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/DailySleepReport"
+                        }
+                    },
+                    "status": {
+                        "$ref": "#/components/schemas/PublicStatus"
+                    },
+                    "coverage": {
+                        "type": "string",
+                        "enum": [
+                            "fetched",
+                            "partial",
+                            "not-fetched"
+                        ]
+                    }
+                }
+            },
+            "ActivityReport": {
+                "type": "object",
+                "title": "ActivityReport",
+                "required": [
+                    "metric",
+                    "unit",
+                    "aggregation",
+                    "summary",
+                    "status",
+                    "coverage"
+                ],
+                "properties": {
+                    "metric": {
+                        "type": "string",
+                        "enum": [
+                            "steps",
+                            "distance",
+                            "total-calories",
+                            "active-zone-minutes"
+                        ]
+                    },
+                    "unit": {
+                        "type": "string"
+                    },
+                    "aggregation": {
+                        "type": "string"
+                    },
+                    "summary": {
+                        "$ref": "#/components/schemas/ActivitySummary"
+                    },
+                    "status": {
+                        "$ref": "#/components/schemas/PublicStatus"
+                    },
+                    "coverage": {
+                        "type": "string",
+                        "enum": [
+                            "fetched",
+                            "partial",
+                            "not-fetched"
+                        ]
+                    }
+                }
+            },
+            "SummaryResponse": {
+                "type": "object",
+                "title": "SummaryResponse",
+                "required": [
+                    "from",
+                    "to",
+                    "heart",
+                    "sleep",
+                    "activity"
+                ],
+                "properties": {
+                    "from": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "to": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "heart": {
+                        "$ref": "#/components/schemas/HeartReport"
+                    },
+                    "sleep": {
+                        "$ref": "#/components/schemas/SleepReport"
+                    },
+                    "activity": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "$ref": "#/components/schemas/ActivityReport"
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

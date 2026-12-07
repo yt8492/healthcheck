@@ -25,7 +25,7 @@
 
 ## 初回公開・再デプロイ
 
-Node.js 24、npm、ログイン済みGoogle Cloud CLI、対象プロジェクトのオーナー権限、Cloud Billingが必要。Compose Webのビルド・テストにはJava 21以上と、Kotlinのブラウザテスト用のChrome/Chromiumも必要。既存DBの配置に合わせて指定する。
+Node.js 24、npm、ログイン済みGoogle Cloud CLI、対象プロジェクトのオーナー権限、Cloud Billingが必要。ビルドとテストにはJDK 21以上（コンテナとCIは25）とChrome/Chromiumも必要。既存DBの配置に合わせて指定する。
 
 ```sh
 npm ci
@@ -39,7 +39,9 @@ npm run cloud:deploy -- --project YOUR_PROJECT_ID --region asia-northeast1
 
 デプロイは既存リソースを名前で再利用する。実行途中で失敗した場合は、原因を修正して同じコマンドで再開できる。ビルド成功後の設定だけをやり直す場合は`--image asia-northeast1-docker.pkg.dev/YOUR_PROJECT_ID/healthcheck/healthcheck@sha256:DIGEST`を追加すると、そのイメージから再開する。初回同期が失敗した場合は定期起動を新規作成せず停止する。作成済みの定期起動がある再デプロイでは、その状態を保持する。
 
-ServiceとJobは同じイメージdigestを使用する。コンテナはAPIと同期CLIだけを含み、Compose WebとフォントはFirebase Hostingから配信する。`cloud:deploy`の出力にCloud RunのHTTPS URLが表示される。このコマンドはHostingやDNSを変更しない。
+ServiceとJobは同じイメージdigestを使用する。Serviceは`/app/bin/backend`でKtorを起動し、Jobは`/app/bin/backend sync`を実行する。コンテナはAPIと同期CLIだけを含み、Compose WebとフォントはFirebase Hostingから配信する。`cloud:deploy`の出力にCloud RunのHTTPS URLが表示される。このコマンドはHostingやDNSを変更しない。
+
+Kotlin版への切り替えでは、既存のFirestoreコレクションとOAuthのSecretを引き継ぐ。切り替えだけを目的とした再同期や再認可は不要。外部から`summary`と`status`を参照している場合は、[変更されたフィールド](../README.md#kotlin移行時のレスポンス変更)を確認する。切り替え後は`/api/openapi.json`と`/api/docs`も確認する。
 
 心拍の長期間表示を初めて導入するときは、更新したコードで`GOOGLE_CLOUD_PROJECT=YOUR_PROJECT_ID npm run aggregate:heart`を実行する。保存済み分値から90日以内の表示用集計を7日ずつ作り、上流への再取得と最終同期成功時刻の更新はしない。通常同期と共通の期限付きロックを使うため、実行中なら完了後に再実行する。再実行しても同じ集計は書き直さず、移行完了まではAPIが分値から計算する。Serviceと同期Jobを更新してから再度実行すれば、旧Jobと切り替わる間の変更も反映できる。過去データの初期取り込み（Issue #1）とは別の処理である。
 
@@ -78,7 +80,7 @@ curl --fail PUBLIC_URL/api/v1/status
 curl --fail PUBLIC_URL/api/v1/health
 ```
 
-Schedulerの成功はCloud Run APIが起動要求を受け付けたことを示す。全指標の同期成功は、その後のExecutionの`Completed=True`と、公開`status.metrics`の各指標で`lastSuccessAt`更新・`error=null`を確認する。ルートの状態は心拍の従来互換であり、睡眠の成功は示さない。部分失敗では片方が成功してもJobは終了コード1になる。`dataThrough`は心拍の最新測定日時、睡眠の最新終了日時で、同期時刻とは違う。
+Schedulerの成功はCloud Run APIが起動要求を受け付けたことを示す。全指標の同期成功は、その後のExecutionの`Completed=True`と、公開`status.metrics`の各指標で`lastSuccessAt`更新・`error=null`を確認する。心拍は`metrics["heart-rate"]`、睡眠は`metrics.sleep`を確認する。部分失敗では片方が成功してもJobは終了コード1になる。`dataThrough`は心拍の最新測定日時、睡眠の最新終了日時で、同期時刻とは違う。
 
 稼働確認は`/api/v1/health`を使う。`/healthz`はこのCloud Runの公開経路ではアプリに届かず404となったため、ローカル用として残している。稼働確認の200はプロセスの起動を示すもので、DBの読み取りや同期成功を示すものではない。
 
@@ -115,12 +117,16 @@ External / Testingで発行したrefresh tokenは、このスコープでは原�
 
 ```sh
 gcloud run services update-traffic healthcheck --to-revisions=PREVIOUS_REVISION=100 --project=YOUR_PROJECT_ID --region=asia-northeast1
-gcloud run jobs update healthcheck-sync --image=PREVIOUS_IMAGE_DIGEST --project=YOUR_PROJECT_ID --region=asia-northeast1
+# 戻すイメージに対応する方を実行
+# Kotlin/JVM版
+gcloud run jobs update healthcheck-sync --image=PREVIOUS_IMAGE_DIGEST --command=/app/bin/backend --args=sync --project=YOUR_PROJECT_ID --region=asia-northeast1
+# 移行前のNode.js版
+gcloud run jobs update healthcheck-sync --image=PREVIOUS_IMAGE_DIGEST --command=node --args=dist/sync/cli.js,sync --project=YOUR_PROJECT_ID --region=asia-northeast1
 ```
 
 戻す前にSchedulerを一時停止し、Jobの確認後に再開する。コンテナのロールバックはFirestoreのデータを巻き戻さない。
 
-旧イメージへ戻した同期Jobは表示用集計を更新しない。長期間表示のイメージを再導入するときは、`aggregate:heart`で保存済み分値から再構築してから確認する。1分値と表示用集計のコレクションは分かれているため、集計を再構築しても元の測定値を置換しない。
+表示用集計の導入前のイメージへ戻すと、同期Jobは集計を更新しない。長期間表示のイメージを再導入するときは、`aggregate:heart`で保存済み分値から再構築してから確認する。1分値と表示用集計のコレクションは分かれているため、集計を再構築しても元の測定値を置換しない。
 
 ## 使用量と費用
 

@@ -29,12 +29,12 @@ Google Health APIから本人のFitbit Airのデータを定期取得し、Fires
 | 部分 | 技術・配置 | 役割 |
 | --- | --- | --- |
 | ダッシュボード | Compose Multiplatform、Kotlin/Wasm、Firebase Hosting | 期間選択、Compose Canvasによるグラフ、睡眠詳細、同期状態の表示 |
-| 公開API | Node.js 24 LTS、TypeScript、Fastify、Cloud Run Service | Firestoreからデータを読み、表示向けJSONを返す |
-| 取得・集計 | TypeScript、Cloud Run Job | Google Health APIの取得、正規化、保存、表示用集計、期限超過データの削除 |
+| 公開API | Kotlin/JVM、Ktor Server、Cloud Run Service | Firestoreからデータを読み、表示向けJSONを返す |
+| 取得・集計 | Kotlin/JVM、Ktor Client、Cloud Run Job | Google Health APIの取得、正規化、保存、表示用集計、期限超過データの削除 |
 | 定期実行 | Cloud Scheduler | 原則15分ごとに同期ジョブを起動 |
 | 保存 | Firestore Standard、Native modeの既定データベース | 時系列、日別値、睡眠セッション、同期状態を保存 |
 | 認証情報 | Secret Manager | OAuthクライアント情報とrefresh tokenの保存 |
-| 開発・検証 | Gradle、Kotlin Test、npm workspaces、Vitest、Firestore Emulator、Playwright | 集計・保存処理・API・主要画面操作の検証 |
+| 開発・検証 | Gradle、Kotlin Test、Ktor testApplication、Firestore Emulator、Playwright | 集計・保存処理・API・主要画面操作の検証 |
 
 ```mermaid
 flowchart LR
@@ -49,9 +49,11 @@ flowchart LR
 
 Cloud Run ServiceとJobは同じコードベースから作り、実行コマンドとサービスアカウントを分ける。閲覧のたびにGoogle Health APIを呼ばず、公開APIはFirestoreを読む。ブラウザからFirestoreへ直接アクセスする構成にはしない。
 
-新規に配置する場合の既定リージョンは、日本からの利用を想定して東京（asia-northeast1）とする。既存Firestoreのモード・リージョン・他用途での利用を確認し、適合する既定DBがあれば再利用する。APIと同期処理もDBと同じリージョンに置く。依存ライブラリは実装開始時に互換性を確認し、lockfileで固定する。[Node.jsのリリース情報](https://nodejs.org/en/about/previous-releases)
+新規に配置する場合の既定リージョンは、日本からの利用を想定して東京（asia-northeast1）とする。既存Firestoreのモード・リージョン・他用途での利用を確認し、適合する既定DBがあれば再利用する。APIと同期処理もDBと同じリージョンに置く。Kotlinの依存関係はGradleのバージョンカタログで管理し、開発・運用ツールにはNode.js 24を使う。
 
-2026年11月のフロントエンド移行では、Compose Webを使うことを目的にKotlin/Wasmへ置き換える。日本語フォントを同梱し、読み込み完了後に画面を表示する。古いブラウザ向けのフォールバックと読み上げ向けの追加対応は対象外。APIと保存形式は維持する。
+2026年11月のフロントエンド移行では、Compose Webを使うことを目的にKotlin/Wasmへ置き換える。日本語フォントを同梱し、読み込み完了後に画面を表示する。古いブラウザ向けのフォールバックと読み上げ向けの追加対応は対象外。この段階ではAPIと保存形式を維持した。
+
+Ktorへの移行では、共通のKotlin型とルート定義からOpenAPIを生成する。Firestoreの保存形式と画面が使う時系列・睡眠APIを維持し、集計と同期状態のレスポンスは[指標別の構造](../README.md#kotlin移行時のレスポンス変更)に整理する。
 
 **3. 最初に確かめる外部条件**
 
@@ -121,7 +123,7 @@ Google Health APIの心拍rollUpには元サンプル数が含まれないため
 
 階層化した集計ではavgだけを再平均せず、1分平均値の合計と有効な区間数を引き継ぐ。そうすることで、欠損の多い時間に不均等な重みを付けない。これは元センサーのサンプル数や実際の装着時間を示す数値ではない。
 
-公開APIは次の4本を実装し、OpenAPI形式の契約を用意する。
+公開APIは次の5本を実装し、Kotlinのルートと共通型から[OpenAPI仕様](openapi.json)を生成する。
 
 | メソッドとパス | 用途 |
 | --- | --- |
@@ -129,13 +131,14 @@ Google Health APIの心拍rollUpには元サンプル数が含まれないため
 | GET /api/v1/timeseries | metric・from・to・resolutionで指定した時系列 |
 | GET /api/v1/sleep | 指定期間と重なる睡眠セッションと段階 |
 | GET /api/v1/status | 同期状態、最終成功時刻、指標ごとのデータ到達日時 |
+| GET /api/v1/health | データベースへの接続を伴わない稼働確認 |
 
 - from・toはRFC 3339の分境界の時刻とし、開始を含み終了を含まない範囲を指定する。
 - 日別の区間はAsia/Tokyo、5分・1時間の区間はUTCの境界に合わせる。端数区間は1分値から集計する。
 - 心拍のresolutionはauto・1m・5m・1h・1d。autoは24時間以内1m、7日以内5m、30日以内1h、それ以上1d。活動はauto・1m・1h・1d。日別の生体指標は1dとして返す。
 - timeseriesの1レスポンスは最大4,096区間とする。多すぎる粒度、保存期間外、不正な指標・時刻は400とし、適切な粒度や保存範囲を返す。
-- sleepは最大50セッションずつ返し、続きがあればcursorを返す。画面は選択期間の全ページを取得する。
-- レスポンスには単位、from・to、実際の解像度、集計方法、syncedAt、dataThrough、取得できた区間数を含める。
+- sleepは最大50セッションずつ返し、続きがあればnextCursorを返す。画面は同じ期間でcursorにその値を指定し、全ページを取得する。
+- 時系列のレスポンスには単位、from・to、実際の解像度、集計方法、lastSuccessAt、dataThrough、取得できた区間数を含める。
 - 初期取り込み前や本当にデータがない範囲は空データと状態を返す。DBの読み取り失敗は503とし、欠損に置き換えない。
 - summaryは選択期間の統計と「最新の測定」を区別し、最新値には対象日時を必ず付ける。
 
@@ -176,10 +179,10 @@ Cloud Run Jobには実行1回あたり最低1分の課金時間がある。30日
 | 段階 | 作業 | 完了条件 |
 | --- | --- | --- |
 | 1 接続とデータ確認 | ローカルOAuth接続コマンド、少量取得、スコープ・データ源・日別値の確認 | 本人のアカウントで取得とトークン更新ができる。各指標の取得可否と保存への対応が決まる |
-| 2 プロジェクト基盤 | npm workspaces、型・日時・指標定義、API契約、架空データ、検証環境 | 各アプリが起動・ビルドでき、同じ型と時刻・欠損の定義を使える |
+| 2 プロジェクト基盤 | Gradleマルチプロジェクト、型・日時・指標定義、API契約、架空データ、検証環境 | 各アプリが起動・ビルドでき、同じ型と時刻・欠損の定義を使える |
 | 3 心拍の取得と保存 | 1分rollUp、全ページ取得、1時間保存、進捗・期限削除、集計 | 90日取り込みを再開でき、同じ取得を繰り返しても重複しない。訂正・削除・欠損が反映される |
 | 4 他指標の保存 | 睡眠・活動・日別生体指標、指標別の同期状態 | 初版の全指標を扱い、日跨ぎ・未取得・部分失敗が正しく保存される |
-| 5 公開API | 4エンドポイント、検証、表示用集計、キャッシュ | 契約どおりの単位・日時・粒度で返り、90日範囲と返却区間数の上限を守る |
+| 5 公開API | 5エンドポイント、検証、表示用集計、キャッシュ | 契約どおりの単位・日時・粒度で返り、90日範囲と返却区間数の上限を守る |
 | 6 ダッシュボード | 期間選択、全グラフ、睡眠詳細、状態表示、モバイル対応 | 24時間・7日・30日・90日と任意期間を操作でき、保存URLで同じ範囲に戻れる |
 | 7 運用設定と実環境確認 | コンテナ、IAM、Secret、Scheduler、デプロイ・再接続手順、使用量確認 | 保存から公開画面まで実データで確認でき、定期実行・期限削除・失敗復旧・ロールバックの手順が揃う |
 
@@ -188,14 +191,12 @@ Cloud Run Jobには実行1回あたり最低1分の課金時間がある。30日
 想定するリポジトリ構成は以下とする。
 
 ```text
-apps/web/                  ダッシュボード
-apps/api/                  公開APIと静的ファイル配信
-apps/sync/                 OAuth接続と同期・再取得・削除の管理コマンド
-packages/core/             指標、型、API契約、集計、日時の処理
-packages/google-health/    上流APIの取得・認証・ページング
-packages/storage/          Firestoreへの保存と読み取り
+shared/                    Kotlin共通のAPI型、日時、粒度、睡眠集計
+frontend/                  Compose Webのダッシュボード
+backend/                   Ktor Server、Firestore、Google Health連携、同期CLIとEmulator検証
+scripts/                   起動、ビルド、クラウド反映の補助スクリプト
 infra/                     gcloud設定・反映手順、Firestoreルールとインデックス
-tests/                     共通の架空データとブラウザ検証
+tests/e2e/                 Playwrightによるブラウザ検証
 docs/                      API仕様、導入・運用・再接続手順
 ```
 
@@ -208,7 +209,7 @@ docs/                      API仕様、導入・運用・再接続手順
 | 取得 | 全ページ取得、途中失敗、429・5xx、refresh token更新、再接続が必要な状態 |
 | 保存 | Emulatorで再実行・訂正・元データ削除・途中失敗時の保全・重複実行防止・期限超過削除 |
 | 睡眠 | 日跨ぎ・昼寝・段階と覚醒の重なり・セッションの時間変更と削除 |
-| API | 全4本の正常・空データ・不正入力・保存期間外・返却上限・DB障害・キャッシュと更新 |
+| API | 稼働確認、データ取得4本の正常・空データ・不正入力・保存期間外・返却上限・DB障害・キャッシュと更新、OpenAPIの差分 |
 | 画面 | 期間切替、任意期間、URL復元、心拍の帯と欠損、睡眠詳細、同期遅延、狭い画面とキーボード操作 |
 | 実環境 | 本人のデータとの値・日時の照合、Schedulerからのジョブ実行、同期後のAPIと画面更新、全指標の処理時間と読み書き回数 |
 

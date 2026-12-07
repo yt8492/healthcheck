@@ -5,21 +5,21 @@ import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
-const project = join(root, 'apps/web');
+const project = join(root, 'frontend');
 const mode = process.argv[2] ?? 'build';
 const tasks = {
   build: ['wasmJsBrowserDistribution'],
   dev: ['wasmJsBrowserDevelopmentRun', '--continuous'],
   check: ['compileKotlinWasmJs', 'compileTestKotlinWasmJs'],
-  test: ['wasmJsBrowserTest'],
+  test: [':shared:wasmJsBrowserTest', 'wasmJsBrowserTest'],
 };
 if (!tasks[mode]) throw new Error(`Unknown web command: ${mode}`);
 const env = { ...process.env };
 const chrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 if (!env.CHROME_BIN && existsSync(chrome)) env.CHROME_BIN = chrome;
 const windows = process.platform === 'win32';
-const child = spawn(join(project, windows ? 'gradlew.bat' : 'gradlew'), [...tasks[mode], '--console=plain'], {
-  cwd: project, env, stdio: 'inherit', shell: windows,
+const child = spawn(join(root, windows ? 'gradlew.bat' : 'gradlew'), [...tasks[mode].map(task => task.startsWith('-') || task.startsWith(':') ? task : ':frontend:' + task), '--console=plain'], {
+  cwd: root, env, stdio: 'inherit', shell: windows,
 });
 for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => child.kill(signal));
 const code = await new Promise((resolve, reject) => {

@@ -14,5 +14,5 @@
     "noEmit": true,
     "types": ["node"]
   },
-  "include": ["apps", "packages", "scripts", "tests", "*.config.ts"]
+  "include": ["scripts", "tests/e2e", "playwright.config.ts"]
 }

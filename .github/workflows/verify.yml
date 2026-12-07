@@ -1,0 +1,25 @@
+name: Verify
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+      - run: npm ci
+      - name: Check OpenAPI and compile frontend
+        run: npm run check
+      - name: Kotlin JVM and Wasm tests
+        run: npm test
+      - name: Firestore integration tests
+        run: npm run test:emulator
