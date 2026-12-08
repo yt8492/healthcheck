@@ -3,6 +3,7 @@ WORKDIR /build
 COPY gradlew gradle.properties settings.gradle.kts build.gradle.kts ./
 COPY gradle/ gradle/
 COPY frontend/build.gradle.kts frontend/
+COPY androidApp/build.gradle.kts androidApp/
 COPY shared/ shared/
 COPY backend/ backend/
 COPY docs/openapi.json docs/

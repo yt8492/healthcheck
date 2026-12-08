@@ -38,7 +38,7 @@ await writeFile(join(output, 'about', 'index.html'), page({
 
 for (const document of [
   { file: 'PRIVACY_POLICY.md', slug: 'privacy', title: 'プライバシーポリシー', description: 'healthcheckにおける健康データ、認証情報、アクセス情報の取得・利用・保存・公開と削除の方針。' },
-  { file: 'TERMS_OF_SERVICE.md', slug: 'terms', title: '利用規約', description: 'healthcheckのウェブページと公開APIの利用条件。' },
+  { file: 'TERMS_OF_SERVICE.md', slug: 'terms', title: '利用規約', description: 'healthcheckのウェブページ、Androidアプリ、公開APIの利用条件。' },
 ]) {
   // The root Markdown files remain the source of truth; only their links change for the website.
   const markdown = (await readFile(join(repository, document.file), 'utf8'))

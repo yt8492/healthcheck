@@ -4,12 +4,13 @@ Google Health APIから本人の心拍・睡眠・活動を取得し、Firestore
 
 ## Kotlinプロジェクトの構成
 
-リポジトリ直下のGradleプロジェクトを開きます。`:frontend`と`:backend`がそれぞれ`:shared`に依存します。
+リポジトリ直下のGradleプロジェクトを開きます。WebとAndroidで画面とAPIクライアントを共有し、バックエンドを含む全モジュールで公開APIの型を共有します。
 
 | モジュール | 実行環境 | 担当 |
 | --- | --- | --- |
-| [shared](shared/) | Kotlin Multiplatform（JVM、Wasm） | 公開APIのデータ型、日時と粒度の検証、睡眠の集計 |
-| [frontend](frontend/) | Compose Multiplatform、Kotlin/Wasm | ダッシュボード、Ktor Client、URLと表示状態 |
+| [shared](shared/) | Kotlin Multiplatform（JVM、Wasm、Android） | 公開APIのデータ型、日時と粒度の検証、睡眠の集計 |
+| [frontend](frontend/) | Compose Multiplatform（Wasm、Android） | 共通ダッシュボードとKtor Client、Webの起動と履歴管理、Androidの通信とフォント |
+| [androidApp](androidApp/) | Android 8.0以上 | アプリの起動、表示状態の復元、心拍通知の設定と定期実行 |
 | [backend](backend/) | Kotlin/JVM、Ktor Server | 読み取りAPI、Firestore、Google Health連携、同期・集計・期限削除のCLI |
 
 ## ローカル起動
@@ -35,6 +36,31 @@ GOOGLE_CLOUD_PROJECT=demo-healthcheck FIRESTORE_EMULATOR_HOST=127.0.0.1:8080 npm
 ```
 
 画面は http://127.0.0.1:5173 、APIは http://127.0.0.1:3001 。画面に「Emulatorの架空データ」と表示されます。終了するときは各ターミナルでCtrl+Cを押します。Emulatorのデータは終了時に消えます。
+
+## Androidアプリ
+
+Android SDK Platform 37（`platforms;android-37.0`）をインストールし、`ANDROID_HOME`または`local.properties`の`sdk.dir`でSDKの場所を指定します。Webとバックエンドだけをビルドする場合はAndroid SDKは不要です。
+
+```sh
+./gradlew :androidApp:testDebugUnitTest :androidApp:lintDebug :androidApp:assembleDebug
+./gradlew :androidApp:installDebug
+```
+
+通常は公開API（`https://health.yt8492.com`）に接続します。上記の架空データを使う場合は、APIを起動し、次のコマンドでローカル接続用のデバッグ版をインストールします。通常版とは別のアプリIDで、設定も分かれます。
+
+```sh
+adb reverse tcp:3001 tcp:3001
+./gradlew -Phealthcheck.localPort=3001 :androidApp:installDebug
+```
+
+### 心拍通知
+
+「心拍」から「心拍通知の設定」を開き、通知をオンにして確認間隔（15分以上の整数）としきい値（正の整数、bpm）を保存します。初期状態はオフです。Android 13以降では通知の許可が必要です。閲覧者のセンサーやGoogleアカウントは使いません。
+
+- WorkManagerがネットワーク接続時に公開APIの1分値を確認します。画面の表示期間や粒度は通知に影響しません。サーバーの同期と端末の定期実行は別々に動き、省電力設定などで遅れる場合があります。
+- マヤミト本人の1分平均がしきい値を下回ると、測定日時（JST）を添えて通知します。しきい値以上の記録が来るまで再通知しません。取得の合間に回復しても低下は検出し、複数回の低下は1件にまとめます。欠損は判定に使いません。
+- 同期の遅れを考慮し、設定間隔に1時間を足した範囲を毎回取得します。上限は直近48時間です。通知の有効化やしきい値変更より前の記録、同期状態が正常でないときの応答は通知対象から外します。範囲外の低下は検出できないため、緊急時の判断には使えません。
+- 設定と重複防止用の日時は端末のDataStoreに保存します。オフにすると定期実行を解除し、判定用の日時と表示中の通知を消去します。
 
 ## 本人のデータを接続する
 
@@ -202,7 +228,7 @@ Cloud Run向けに`Dockerfile`を用意しています。コンテナはGradle�
 
 ## Compose Web
 
-`:frontend`はCompose Webのモジュールです。画面、心拍の折れ線と最小〜最大の帯、活動の棒グラフ、睡眠タイムラインをComposeで描画します。既存のJSON API、`from/to/resolution/activityMetric`のURL、JSTの日付境界を利用します。睡眠の全ページ取得が成功するまで合計を表示せず、欠損・未知の値と0を区別します。
+`:frontend`の共通画面は、心拍の折れ線と最小〜最大の帯、活動の棒グラフ、睡眠タイムラインをComposeで描画します。Web版は表示状態をURLの`from/to/resolution/activityMetric`に反映します。WebとAndroidは同じJSON APIとJSTの日付境界を使い、睡眠の全ページ取得が成功するまで合計を表示せず、欠損・未知の値と0を区別します。
 
 日本語にはNoto Sans JPの可変フォントを同梱しています。通常・中太・太字のフォント登録を完了してから画面を表示し、フォント取得失敗時は再読み込みを案内します。フォント本体とOFLライセンスは`frontend/src/commonMain/composeResources`にあります。表示に使う日本語を外部フォントサービスから取得する必要はありません。読み上げ向けの追加対応は対象外です。
 

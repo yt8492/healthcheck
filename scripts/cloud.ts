@@ -56,7 +56,7 @@ async function auditUpload() {
   for (const required of ['Dockerfile', '.dockerignore', 'infra/cloudbuild.yaml', 'gradlew', 'gradle.properties',
     'gradle/wrapper/gradle-wrapper.jar', 'gradle/wrapper/gradle-wrapper.properties',
     'gradle/libs.versions.toml', 'settings.gradle.kts', 'build.gradle.kts', 'frontend/build.gradle.kts',
-    'backend/build.gradle.kts', 'shared/build.gradle.kts', 'docs/openapi.json',
+    'androidApp/build.gradle.kts', 'backend/build.gradle.kts', 'shared/build.gradle.kts', 'docs/openapi.json',
     'backend/src/main/kotlin/healthcheck/Application.kt', 'backend/src/main/kotlin/healthcheck/sync/SyncMain.kt',
     'shared/src/commonMain/kotlin/healthcheck/Models.kt']) {
     if (!files.includes(required)) throw new Error(`送信対象にビルド必須ファイルがありません: ${required}`);

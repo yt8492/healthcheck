@@ -5,6 +5,17 @@ permissions:
   contents: read
 
 jobs:
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - run: sdkmanager "platforms;android-37.0"
+      - run: ./gradlew :androidApp:testDebugUnitTest :androidApp:lintDebug :androidApp:assembleDebug
+
   verify:
     runs-on: ubuntu-latest
     steps:

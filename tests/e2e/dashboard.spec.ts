@@ -15,13 +15,19 @@ test('24時間の記録・期間移動・URL復元・日時入力', async ({ pag
   await expect(page).toHaveURL(previous);
   await click(page, page.getByRole('button', { name: '日時を指定する', exact: true }));
   const start = new URL(page.url()).searchParams.get('from')!;
-  const jst = new Date(Date.parse(start) + 10 * 3_600_000).toISOString().slice(0, 16).replace('T', ' ');
-  await setDate(page, '開始日時（JST）', `${jst.slice(0, 14)}03`);
+  // The fixture has a gap every day from 11:00 to 11:30 JST. Put the
+  // midpoint inside that gap on both viewports regardless of the run time.
+  const day = new Date(Date.parse(start) + 9 * 3_600_000).toISOString().slice(0, 10);
+  await setDate(page, '開始日時（JST）', `${day} 10:03`);
+  await setDate(page, '終了日時（JST）', `${day} 12:33`);
   await click(page, page.getByRole('button', { name: '表示する', exact: true }));
   await expect(page).toHaveURL(/from=[^&]*%3A03%3A00/);
   await jump(page, '心拍');
-  await expect(page.getByRole('img', { name: /心拍の1分平均/ })).toHaveCount(1);
-  await click(page, page.getByRole('img', { name: /心拍の1分平均/ }));
+  const chart = page.getByRole('img', { name: /心拍の1分平均/ });
+  await expect(chart).toHaveCount(1);
+  await click(page, chart);
+  await expect(page.getByText('データなし · 取得できた分 0 / 1', { exact: true })).toHaveCount(1);
+  await click(page, chart, 0.75);
   await expect(page.getByText(/^平均 .* bpm · 最小 /)).toHaveCount(1);
   await page.screenshot({ path: `.cache/previews/compose-heart-${info.project.name}.png` });
   expect(errors).toEqual([]);

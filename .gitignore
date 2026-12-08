@@ -14,3 +14,6 @@ playwright-report/
 .gradle/
 .kotlin/
 build/
+local.properties
+.idea/
+*.iml

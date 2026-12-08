@@ -44,7 +44,7 @@ external fun hideBootScreen()
 }""")
 external fun showFontLoadError()
 
-object WebNavigation : BrowserNavigation {
+object WebNavigation : DashboardNavigation {
     override fun readQuery(): Map<String, String> = Json.decodeFromString(queryJson())
     override fun writeSelection(selection: Selection, replace: Boolean) = with(selection) {
         writeUrl(range.from, range.to, resolution, metric, replace)

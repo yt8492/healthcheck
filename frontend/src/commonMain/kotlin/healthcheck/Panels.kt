@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.datetime.toLocalDateTime
 import kotlin.time.Instant
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun HeartPanel(
     state: Load<HeartResponse>,
@@ -46,11 +47,15 @@ fun HeartPanel(
     onResolution: (String) -> Unit,
     onRefresh: () -> Unit,
     retry: () -> Unit,
+    settings: (@Composable () -> Unit)? = null,
 ) {
     PanelCard("心拍の記録") {
         HeartResolutionDropdown(resolution, onResolution)
         resolutionError?.let { Notice(it) }
-        OutlinedButton(onClick = onRefresh, enabled = state !is Load.Loading) { Text("記録を更新") }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = onRefresh, enabled = state !is Load.Loading) { Text("記録を更新") }
+            settings?.invoke()
+        }
         when (state) {
             Load.Loading -> Loading("心拍の記録を読み込んでいます")
             is Load.Failed -> {

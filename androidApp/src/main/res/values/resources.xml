@@ -1,0 +1,8 @@
+<resources>
+    <string name="app_name">Healthcheck</string>
+    <color name="background">#16202C</color>
+    <style name="AppTheme" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/background</item>
+        <item name="android:colorAccent">#8AB4D8</item>
+    </style>
+</resources>

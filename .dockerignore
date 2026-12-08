@@ -16,6 +16,9 @@ gradle/wrapper/*
 !frontend/
 frontend/*
 !frontend/build.gradle.kts
+!androidApp/
+androidApp/*
+!androidApp/build.gradle.kts
 !shared/
 shared/*
 !shared/build.gradle.kts

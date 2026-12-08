@@ -43,7 +43,11 @@ import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun App(repository: HealthRepository, navigation: BrowserNavigation) {
+fun App(
+    repository: HealthRepository,
+    navigation: DashboardNavigation,
+    heartSettings: (@Composable () -> Unit)? = null,
+) {
     var selection by remember { mutableStateOf(selectionFromQuery(navigation.readQuery())) }
     var from by remember(selection.range) { mutableStateOf(toInput(selection.range.from).replace('T', ' ')) }
     var to by remember(selection.range) { mutableStateOf(toInput(selection.range.to).replace('T', ' ')) }
@@ -143,7 +147,7 @@ fun App(repository: HealthRepository, navigation: BrowserNavigation) {
                                 resolutionError = null
                                 navigation.writeSelection(selection)
                             } catch (error: IllegalArgumentException) { resolutionError = error.message }
-                        }, onRefresh = { refresh++ }, retry = { heartRetry++ })
+                        }, onRefresh = { refresh++ }, retry = { heartRetry++ }, settings = heartSettings)
                     }
                     item(key = "sleep") {
                         SleepPanel(sleep, selection.range, retry = { sleepRetry++ }, fillPeriod = { range ->

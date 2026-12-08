@@ -146,7 +146,8 @@ internal suspend fun connect(http: HttpClient, path: String?, sleep: Boolean, ac
         val data = listOfNotNull("心拍", if (sleep) "睡眠の開始・終了、時間、段階、覚醒" else null,
             if (activity) "歩数、距離、総消費カロリー、アクティブゾーン時間" else null)
         println("${data.joinToString("、")}を90日保存し、APIと画面でインターネットに公開します。")
-        println("紹介文とプライバシーポリシーを確認し、保存・公開に同意する場合だけ本人のアカウントで許可してください。")
+        println("閲覧者は公開記録を定期的に確認し、心拍数が設定値を下回ったときに自分の端末で通知を受け取れます。")
+        println("紹介文、利用規約とプライバシーポリシーを確認し、この利用を含む保存・公開に同意する場合だけ本人のアカウントで許可してください。")
         println(url)
         withTimeout(600_000) { code.await() }
     } finally {

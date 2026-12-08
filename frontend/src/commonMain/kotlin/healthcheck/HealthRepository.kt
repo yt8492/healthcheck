@@ -71,9 +71,9 @@ class HttpHealthRepository(private val client: HttpClient, private val origin: S
     }
 }
 
-interface BrowserNavigation {
+interface DashboardNavigation {
     fun readQuery(): Map<String, String>
     fun writeSelection(selection: Selection, replace: Boolean = false)
-    fun observeHistory(onChange: () -> Unit): () -> Unit
+    fun observeHistory(onChange: () -> Unit): () -> Unit = {}
     fun navigate(path: String)
 }
