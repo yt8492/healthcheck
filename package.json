@@ -24,6 +24,7 @@
     "connect": "npm run build:api && node --env-file-if-exists=.env scripts/backend.mjs connect",
     "sync:heart": "npm run build:api && node --env-file-if-exists=.env scripts/backend.mjs sync --metric heart-rate",
     "aggregate:heart": "npm run build:api && node --env-file-if-exists=.env scripts/backend.mjs aggregate-heart",
+    "aggregate:activity": "npm run build:api && node --env-file-if-exists=.env scripts/backend.mjs aggregate-activity",
     "sync:sleep": "npm run build:api && node --env-file-if-exists=.env scripts/backend.mjs sync --metric sleep",
     "sync": "npm run build:api && node --env-file-if-exists=.env scripts/backend.mjs sync",
     "prune": "npm run build:api && node --env-file-if-exists=.env scripts/backend.mjs prune",

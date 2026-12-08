@@ -25,7 +25,7 @@ class AggregatesTest {
 
     @Test fun activityKeepsUnknownDaysNullEvenWhenAnotherDayHasZero() {
         val values = listOf(ActivitySample.Missing, ActivitySample.Omitted, ActivitySample.known(0.0))
-        val summary = activitySummary(range(28, 31), values)
+        val summary = activityDisplay(range(28, 31), values, "1d").summary
         assertEquals(listOf("2026-10-10", "2026-10-11"), summary.days.map { it.date })
         assertEquals(listOf(null, 0.0), summary.days.map { it.total })
         assertTrue(summary.days.all { it.partialDay })

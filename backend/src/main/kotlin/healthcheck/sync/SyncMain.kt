@@ -11,6 +11,7 @@ import kotlinx.coroutines.runBlocking
 private const val USAGE = """connect [--client PATH] [--sleep] [--activity]
 sync [--metric heart-rate|sleep|activity|steps|distance|total-calories|active-zone-minutes|all] [--from RFC3339 --to RFC3339]
 aggregate-heart [--from RFC3339 --to RFC3339]
+aggregate-activity [--from RFC3339 --to RFC3339]
 prune"""
 
 internal suspend fun syncMetrics(
@@ -66,7 +67,7 @@ private suspend fun execute(args: List<String>): Boolean {
     val allowed = when (command) {
         "connect" -> setOf("--client", "--sleep", "--activity")
         "sync" -> setOf("--from", "--to", "--metric")
-        "aggregate-heart" -> setOf("--from", "--to")
+        "aggregate-heart", "aggregate-activity" -> setOf("--from", "--to")
         "prune" -> emptySet()
         else -> error(USAGE)
     }
@@ -85,7 +86,7 @@ private suspend fun execute(args: List<String>): Boolean {
     val now = nowMillis()
     val range = if ("--from" in options || "--to" in options) {
         validateRange(options["--from"], options["--to"], now)
-    } else presetRange(if (command == "aggregate-heart") RETENTION_DAYS else 2, now)
+    } else presetRange(if (command.startsWith("aggregate-")) RETENTION_DAYS else 2, now)
     val selected = when (val metric = options["--metric"] ?: "all") {
         "all" -> metrics
         "activity" -> ActivityMetric.entries.map { it.key }
@@ -102,6 +103,13 @@ private suspend fun execute(args: List<String>): Boolean {
         openDatabase().use { db ->
             val store = FirestoreStore(db)
             when (command) {
+                "aggregate-activity" -> {
+                    for (metric in ActivityMetric.entries) {
+                        val count = store.rebuildActivityDays(metric, range)
+                        println("${metric.key} の日別集計を${count}件更新しました。")
+                    }
+                    return true
+                }
                 "aggregate-heart" -> {
                     var count = 0
                     for (start in range.start until range.end step 7 * DAY) {

@@ -6,7 +6,7 @@
 
 | リソース | 設定・用途 |
 | --- | --- |
-| Cloud Run Service `healthcheck` | 公開HTTPS、1 vCPU / 512 MiB、リクエスト単位課金、Service全体とRevisionの最小0 / 最大1、同時リクエスト40、リクエスト上限30秒 |
+| Cloud Run Service `healthcheck` | 公開HTTPS、1 vCPU / 1 GiB、リクエスト単位課金、Service全体とRevisionの最小0 / 最大1、同時リクエスト40、リクエスト上限30秒 |
 | Firebase Hosting | `health.yt8492.com`のダッシュボード・紹介・規約ページを静的配信し、`/api/**`をCloud Runへ中継 |
 | Cloud Run Job `healthcheck-sync` | 非公開、1タスク・並列1、1 vCPU / 512 MiB、上限540秒、タスク再試行0、48時間再取得後に90日超を削除 |
 | Cloud Scheduler `healthcheck-sync-every-15m` | `*/15 * * * *`、Asia/Tokyo、Google Cloud APIへのOAuth認証付きPOST、受付の再試行0 |
@@ -44,6 +44,14 @@ ServiceとJobは同じイメージdigestを使用する。Serviceは`/app/bin/ba
 Kotlin版への切り替えでは、既存のFirestoreコレクションとOAuthのSecretを引き継ぐ。切り替えだけを目的とした再同期や再認可は不要。外部から`summary`と`status`を参照している場合は、[変更されたフィールド](../README.md#kotlin移行時のレスポンス変更)を確認する。切り替え後は`/api/openapi.json`と`/api/docs`も確認する。
 
 心拍の長期間表示を初めて導入するときは、更新したコードで`GOOGLE_CLOUD_PROJECT=YOUR_PROJECT_ID npm run aggregate:heart`を実行する。保存済み分値から90日以内の表示用集計を7日ずつ作り、上流への再取得と最終同期成功時刻の更新はしない。通常同期と共通の期限付きロックを使うため、実行中なら完了後に再実行する。再実行しても同じ集計は書き直さず、移行完了まではAPIが分値から計算する。Serviceと同期Jobを更新してから再度実行すれば、旧Jobと切り替わる間の変更も反映できる。過去データの初期取り込み（Issue #1）とは別の処理である。
+
+活動4指標の日別集計を初めて導入するときは、新しい同期Jobのデプロイ後、旧版の実行が終わってから次を一度実行する。実行時だけ引数を上書きするので、定期同期は引き続き`sync`で動く。
+
+```sh
+gcloud run jobs execute healthcheck-sync --project=YOUR_PROJECT_ID --region=asia-northeast1 --args=aggregate-activity --wait
+```
+
+保存済みの分値を日本時間で最大7日ずつ読み、`activityDaily/<metric>/days`に日計を作る。元データと日計を同じトランザクションで読み、変わった日計だけを書き込む。上流への再取得や同期状態の更新は行わない。中断時は同じコマンドで再実行できる。以後は通常同期が分値と日計を同時に更新する。未集計の日と期間の端数はAPIが分値から計算する。
 
 独自ドメイン側の画面や紹介・規約ページを更新する場合は、サイト用の依存関係を導入してHostingだけを公開する。`firebase.json`のpredeployで`npm run build:hosting`を実行し、ブラウザ用ビルドと公開文書を`dist/hosting`にまとめる。APIの中継先は`asia-northeast1`のService `healthcheck`で、通常のCloud Runトラフィック設定に従う。
 
@@ -126,7 +134,7 @@ gcloud run jobs update healthcheck-sync --image=PREVIOUS_IMAGE_DIGEST --command=
 
 戻す前にSchedulerを一時停止し、Jobの確認後に再開する。コンテナのロールバックはFirestoreのデータを巻き戻さない。
 
-表示用集計の導入前のイメージへ戻すと、同期Jobは集計を更新しない。長期間表示のイメージを再導入するときは、`aggregate:heart`で保存済み分値から再構築してから確認する。1分値と表示用集計のコレクションは分かれているため、集計を再構築しても元の測定値を置換しない。
+表示用集計の導入前のイメージへ戻すと、同期Jobは集計を更新しない。再導入時は最新の同期Jobへ切り替えた後、対象に応じて`aggregate:heart`または`aggregate:activity`を実行し、集計を再構築してから閲覧APIのトラフィックを切り替える。1分値と表示用集計のコレクションは分かれているため、集計を再構築しても元の測定値を置換しない。
 
 ## 使用量と費用
 

@@ -123,8 +123,10 @@ Google Health APIの`rollUp`に`windowSize: "60s"`を指定し、全ページの
 
 ```sh
 GOOGLE_CLOUD_PROJECT=YOUR_PROJECT_ID npm run aggregate:heart
+GOOGLE_CLOUD_PROJECT=YOUR_PROJECT_ID npm run aggregate:activity
 # 任意期間だけ再構築する場合
 GOOGLE_CLOUD_PROJECT=YOUR_PROJECT_ID npm run aggregate:heart -- --from RFC3339 --to RFC3339
+GOOGLE_CLOUD_PROJECT=YOUR_PROJECT_ID npm run aggregate:activity -- --from RFC3339 --to RFC3339
 ```
 
 移行済みの90日表示は日集計と端数部分だけを読み、毎回約2,160時間分の分値を読みません。過去90日分の上流データの取り込みは別途必要で、表示範囲を広げるだけでは未取得の記録は増えません（Issue #1）。
@@ -268,6 +270,7 @@ GOOGLE_CLOUD_PROJECT=YOUR_PROJECT_ID npm run sync
 
 - 上流は`rollUp`、`google-wearables`、`windowSize=60s`。歩数は歩、距離はmmからmに換算、総消費カロリーはkcal（基礎代謝込み）、アクティブゾーン時間は上流のゾーン別ポイントの和を使い、再加重しません。
 - `activityHourly/<metric>/hours/<UTC時間>`に60個の値と`presence`（`value` / `omitted` / `missing`）を保存し、`points`はインデックスから除外します。明示的な0は既知値、値の省略・レコード欠損はnullとして区別します。`syncState/<metric>`と`jobLease/<metric>`は指標別です。取得完了範囲は空でも記録し、未取得と欠損を別に扱います。
+- `activityDaily/<metric>/days/<JST日開始のUTC時刻>`に、活動4指標それぞれの日計と既知・省略・欠損の分数を保存します。分値の置換と同じトランザクションで対象日を再計算します。`1d`の時系列と`/api/v1/summary`では、丸一日を含む区間に日計を使い、両端の端数と未集計の日は分値から計算します。保存期限が日中に達した日は日計を削除し、期限内の分値だけを使います。
 - `/api/v1/timeseries?metric=steps&from=…&to=…&resolution=auto`は活動に最大90日対応し、`1m` / `1h` / `1d`を指定できます。`auto`は2日以内が1m、14日以内が1h、それ以上が1d。明示1mは最大4096分。日境界はJSTです。
 - `points[]`は`from/to/total/availableMinutes/omittedMinutes/missingMinutes/totalMinutes`。`total`は既知値の和で、既知値が一つもなければnullです。`summary.days`はJSTの日別合計で、端数日・今日の途中は`partialDay=true`。欠けた分がある合計は完全な1日の合計と同一視しません。
 - `/api/v1/summary`の`activity`に4指標の合計・日別値・単位・状態・取得範囲を追加し、`/api/v1/status`の`metrics`に指標別状態を返します。訂正・削除は全ページの取得に成功した範囲だけ反映し、部分失敗では他指標を継続し、Jobは終了コード1にします。失敗した指標でも期限削除を試行します。

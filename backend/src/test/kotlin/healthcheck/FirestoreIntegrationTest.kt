@@ -81,8 +81,8 @@ class FirestoreIntegrationTest {
         val points = listOf(ActivitySample.known(0.0), ActivitySample.Omitted, ActivitySample.known(12.0), ActivitySample.Missing)
         assertEquals(2, putActivity(range, points))
         assertEquals(0, putActivity(range, points))
-        assertEquals(points, store.activity(steps, range))
-        val result = activitySummary(range, store.activity(steps, range))
+        assertEquals(points, store.activitySamples(steps, range))
+        val result = store.activity(steps, range, "1d").summary
         assertEquals(listOf(0.0, 12.0), result.days.map { it.total })
         assertEquals(1, result.missingMinutes)
         assertEquals(1, result.omittedMinutes)
@@ -91,7 +91,91 @@ class FirestoreIntegrationTest {
         putActivity(range, List(4) { ActivitySample.Missing })
         assertEquals(old.from, store.state(steps.key).dataThrough)
         assertEquals(listOf(old, range), store.state(steps.key).completedRanges)
-        assertTrue(store.activity(ActivityMetric.DISTANCE, old).all { it == ActivitySample.Missing })
+        assertTrue(store.activitySamples(ActivityMetric.DISTANCE, old).all { it == ActivitySample.Missing })
+    }
+
+    @Test fun activityReadsOnlyCompleteJstDaysFromAggregatesAndKeepsApiResolutionsSeparate() = testApplication {
+        val day = dayStart(range.end)
+        val period = TimeRange(iso(day - MINUTE), iso(day + DAY + MINUTE))
+        val points = MutableList(period.minutes) { ActivitySample.Missing }
+        points[0] = ActivitySample.known(3.0)
+        points[1] = ActivitySample.known(0.0)
+        points[2] = ActivitySample.Omitted
+        points[1440] = ActivitySample.known(12.0)
+        points[1441] = ActivitySample.known(5.0)
+        putActivity(period, points)
+        val expected = activityDisplay(period, points, "1d")
+        assertEquals(listOf(3.0, 12.0, 5.0), expected.points.map { it.total })
+        assertEquals(listOf(true, false, true), expected.summary.days.map { it.partialDay })
+        assertEquals(1, expected.summary.omittedMinutes)
+        assertEquals(1437, expected.summary.missingMinutes)
+        for (resolution in listOf("1m", "1h", "1d")) {
+            assertEquals(expected.summary, store.activity(steps, period, resolution).summary)
+        }
+        // 集計対象日の元データをテスト用DBから除き、日別APIが分値に依存しないことを確認する。
+        for (hour in listOf(day, day + 23 * HOUR)) {
+            store.activityCollection(steps).document(iso(hour)).delete().get()
+        }
+        application { dashboard(store, { now }) }
+        val q = "from=${period.from}&to=${period.to}"
+        suspend fun series(resolution: String) = Json.decodeFromString<ActivityResponse>(
+            client.get("/api/v1/timeseries?metric=steps&resolution=$resolution&$q").bodyAsText())
+        val daily = series("1d")
+        assertEquals(expected.points, daily.points)
+        assertEquals(expected.summary, daily.summary)
+        val summary = Json.decodeFromString<SummaryResponse>(client.get("/api/v1/summary?$q").bodyAsText())
+        assertEquals(expected.summary, summary.activity.getValue("steps").summary)
+        val hourly = series("1h")
+        assertEquals(26, hourly.points.size)
+        assertEquals(8.0, hourly.summary.total)
+        assertEquals(period.minutes, series("1m").points.size)
+    }
+
+    @Test fun dailyActivityCorrectsPartialUpdatesAndCanRemoveTheLastValue() {
+        val day = dayStart(range.end)
+        val period = TimeRange(iso(day), iso(day + DAY))
+        val first = TimeRange(iso(day), iso(day + MINUTE))
+        val last = TimeRange(iso(day + DAY - MINUTE), iso(day + DAY))
+        fun summary() = store.activity(steps, period, "1d").summary
+        putActivity(first, listOf(ActivitySample.known(2.0)))
+        putActivity(last, listOf(ActivitySample.known(3.0)))
+        assertEquals(5.0, summary().total)
+        putActivity(first, listOf(ActivitySample.Omitted))
+        assertEquals(3.0, summary().total)
+        putActivity(last, listOf(ActivitySample.known(0.0)))
+        assertEquals(0.0, summary().total)
+        putActivity(last, listOf(ActivitySample.Missing))
+        assertNull(summary().total)
+        assertEquals(1, summary().omittedMinutes)
+        assertEquals(1439, summary().missingMinutes)
+        putActivity(first, listOf(ActivitySample.Missing))
+        assertEquals(1440, summary().missingMinutes)
+        val ref = store.activityDays(steps).document(period.from)
+        val before = assertNotNull(ref.get().get().updateTime)
+        putActivity(first, listOf(ActivitySample.Missing))
+        assertEquals(before, ref.get().get().updateTime)
+    }
+
+    @Test fun activityBackfillHandlesMixedDaysWithoutChangingMeasurementsOrSyncState() {
+        val day = dayStart(range.end) - DAY
+        val period = TimeRange(iso(day), iso(day + 2 * DAY))
+        val points = List(period.minutes) { i -> if (i % 3 == 0) ActivitySample.known(0.1) else ActivitySample.Missing }
+        val expected = activityDisplay(period, points, "1d")
+        for (metric in ActivityMetric.entries) {
+            store.withLease(metric.key) { ActivitySeries(store, metric).replace(it, period, points) }
+            val state = store.state(metric.key)
+            val hour = store.activityCollection(metric).document(period.from)
+            val before = hour.get().get().updateTime
+            val ref = store.activityDays(metric).document(iso(day + DAY))
+            ref.delete().get()
+            assertEquals(expected, store.activity(metric, period, "1d"))
+            assertFalse(ref.get().get().exists())
+            assertEquals(1, store.rebuildActivityDays(metric, range))
+            assertEquals(0, store.rebuildActivityDays(metric, period))
+            assertEquals(expected, store.activity(metric, period, "1d"))
+            assertEquals(state, store.state(metric.key))
+            assertEquals(before, hour.get().get().updateTime)
+        }
     }
 
     @Test fun sleepCorrectsByIdAndDeletesOnlyEndTimesInRange() {
@@ -129,10 +213,12 @@ class FirestoreIntegrationTest {
         now = range.start + 90 * DAY + 2 * MINUTE
         listOf(HEART, SLEEP, steps.key).forEach { store.prune(it) }
         assertEquals(2, store.heart(range, "1m").summary.availableMinutes)
-        assertEquals(2, store.activity(steps, range).count { it.value != null })
+        assertEquals(2, store.activitySamples(steps, range).count { it.value != null })
         assertEquals(listOf(after), store.sleep(range))
         assertFalse(db.document("sleepSessions/" + before.id).get().get().exists())
         assertFalse(store.displayRef(dayStart(range.start), true).get().get().exists())
+        assertFalse(store.activityDays(steps).document(iso(dayStart(range.start))).get().get().exists())
+        assertFalse(store.activityDays(steps).document(iso(dayStart(range.end))).get().get().exists())
     }
 
     @Test fun failedLaterPagePreservesDataAndStillSyncsOtherMetrics() = runBlocking {
@@ -179,7 +265,8 @@ class FirestoreIntegrationTest {
             sync()
             val hour = hourStart(range.start)
             val refs = listOf(store.heartRef(hour), store.displayRef(hour, false), store.displayRef(dayStart(hour), true),
-                store.activityCollection(steps).document(iso(hour)), db.document("sleepSessions/${sha256(name)}"))
+                store.activityCollection(steps).document(iso(hour)), store.activityDays(steps).document(iso(dayStart(hour))),
+                db.document("sleepSessions/${sha256(name)}"))
             fun timestamps() = refs.map { assertNotNull(it.get().get().updateTime) }
             val before = timestamps()
             now += MINUTE
@@ -237,7 +324,7 @@ class FirestoreIntegrationTest {
             assertEquals(listOf(range), state.completedRanges)
         }
         assertEquals(listOf(session), store.sleep(range))
-        assertEquals(samples, store.activity(steps, range))
+        assertEquals(samples, store.activitySamples(steps, range))
         assertEquals(iso(now), store.state(HEART).lastSuccessAt)
     }
 

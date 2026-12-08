@@ -57,10 +57,10 @@ private fun ReadStore.sleepIn(range: TimeRange, now: Long) = sleep(range).filter
 }
 
 private fun ReadStore.activityReport(
-    metric: ActivityMetric, range: TimeRange, now: Long, values: List<ActivitySample>,
+    metric: ActivityMetric, range: TimeRange, now: Long, summary: ActivitySummary,
 ): ActivityReport {
     val state = state(metric.key)
-    return ActivityReport(metric, metric.unit, ACTIVITY_AGGREGATION, activitySummary(range, values),
+    return ActivityReport(metric, metric.unit, ACTIVITY_AGGREGATION, summary,
         state.status(metric.key, now, emulator), state.coverage(range, now))
 }
 
@@ -72,7 +72,7 @@ private fun ReadStore.summary(range: TimeRange, now: Long): SummaryResponse {
         sleep.days.map { DailySleepReport(it.date, it.sessions.size, it.totals) },
         state.status(SLEEP, now, emulator), state.coverage(range, now, sleep = true))
     val activities = ActivityMetric.entries.associate { metric ->
-        metric.key to activityReport(metric, range, now, activity(metric, range))
+        metric.key to activityReport(metric, range, now, activity(metric, range, "1d").summary)
     }
     return SummaryResponse(range.from, range.to, heart, report, activities)
 }
@@ -113,10 +113,10 @@ internal fun Route.healthRoutes(store: ReadStore, clock: () -> Long) {
                 val activity = ActivityMetric.entries.find { it.key == metric } ?: throw InvalidQuery("metricが不正です。")
                 val resolution = validated { resolvedActivityResolution(requested, range) }
                 call.success(range, clock) {
-                    val values = store.activity(activity, range)
-                    val report = store.activityReport(activity, range, clock(), values)
+                    val data = store.activity(activity, range, resolution)
+                    val report = store.activityReport(activity, range, clock(), data.summary)
                     ActivityResponse(range.from, range.to, activity, activity.unit, ACTIVITY_AGGREGATION, resolution,
-                        activityBuckets(range, values, resolution), report.summary, report.status, report.coverage)
+                        data.points, report.summary, report.status, report.coverage)
                 }
             }
         }.describe { timeseriesSpec() }

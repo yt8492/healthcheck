@@ -106,4 +106,7 @@ internal class ActivitySeries(store: FirestoreStore, private val kind: ActivityM
     override fun read(doc: DocumentSnapshot, hour: Long) = doc.activityValues(kind, hour)
     override fun numeric(sample: ActivitySample) = sample.value != null
     override fun encode(values: List<ActivitySample>) = storageJson.encodeToString(values)
+    override fun updateDisplay(tx: Transaction, hours: Map<Long, List<ActivitySample>>) {
+        store.updateActivityDays(tx, kind, hours.keys.map(::dayStart).distinct(), hours)
+    }
 }

@@ -75,26 +75,38 @@ internal data class ActivitySample(val presence: String, val value: Double?) {
     }
 }
 
-internal fun activityBuckets(range: TimeRange, values: List<ActivitySample>, resolution: String): List<ActivityBucket> {
+internal data class ActivityDisplay(val points: List<ActivityBucket>, val summary: ActivitySummary)
+
+internal fun activityBucket(part: Interval, points: List<ActivitySample>): ActivityBucket {
+    require(points.size == part.minutes)
+    val available = points.count { it.value != null }
+    val sum = if (available == 0) null else points.sumOf { it.value ?: 0.0 }
+    return ActivityBucket(iso(part.start), iso(part.end), sum, available,
+        points.count { it.presence == "omitted" }, points.count { it.presence == "missing" }, part.minutes)
+}
+
+private fun activityBuckets(range: TimeRange, values: List<ActivitySample>, resolution: String): List<ActivityBucket> {
     val start = range.start
     return range.intervals(resolution).map { part ->
         val offset = ((part.start - start) / MINUTE).toInt()
-        val points = values.subList(offset, offset + part.minutes)
-        val available = points.count { it.value != null }
-        val sum = if (available == 0) null else points.sumOf { it.value ?: 0.0 }
-        ActivityBucket(iso(part.start), iso(part.end), sum, available,
-            points.count { it.presence == "omitted" }, points.count { it.presence == "missing" }, part.minutes)
+        activityBucket(part, values.subList(offset, offset + part.minutes))
     }
 }
 
-internal fun activitySummary(range: TimeRange, values: List<ActivitySample>): ActivitySummary {
-    val days = activityBuckets(range, values, "1d").map {
+internal fun activityDisplay(range: TimeRange, values: List<ActivitySample>, resolution: String): ActivityDisplay {
+    val daily = activityBuckets(range, values, "1d")
+    val points = if (resolution == "1d") daily else activityBuckets(range, values, resolution)
+    return ActivityDisplay(points, activitySummary(daily))
+}
+
+internal fun activitySummary(daily: List<ActivityBucket>): ActivitySummary {
+    val days = daily.map {
         ActivityDay(it.from, it.to, it.omittedMinutes, it.missingMinutes, jstDate(it.from), it.total,
             it.availableMinutes, it.totalMinutes, it.totalMinutes < 1440)
     }
-    val sum = if (days.any { it.total != null }) values.sumOf { it.value ?: 0.0 } else null
+    val sum = if (days.any { it.total != null }) days.sumOf { it.total ?: 0.0 } else null
     return ActivitySummary(sum, days.sumOf { it.availableMinutes }, days.sumOf { it.omittedMinutes },
-        days.sumOf { it.missingMinutes }, values.size, days)
+        days.sumOf { it.missingMinutes }, days.sumOf { it.totalMinutes }, days)
 }
 
 internal fun mergeRanges(ranges: List<TimeRange>, now: Long): List<TimeRange> {

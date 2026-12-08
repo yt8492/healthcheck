@@ -29,6 +29,10 @@ internal fun FirestoreStore.prune(metric: String): Int = withLease(metric) { lea
     if (metric == HEART) {
         deleteBatches(lease, db.collection("heartDisplayHourly").whereLessThan("start", hour))
         deleteBatches(lease, db.collection("heartDisplayDaily").whereLessThan("start", iso(dayStart(cutoff))))
+    } else if (metric != SLEEP) {
+        // 保存期限が日の途中なら、その日は分値からだけ表示する。
+        val kind = ActivityMetric.entries.single { it.key == metric }
+        deleteBatches(lease, activityDays(kind).whereLessThan("from", iso(cutoff)))
     }
     val sleepCutoff = iso(now - RETENTION_DAYS * DAY)
     val expired = series?.collection?.whereLessThan("hourStart", hour)

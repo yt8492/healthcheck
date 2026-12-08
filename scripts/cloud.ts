@@ -187,7 +187,7 @@ async function main() {
   }
   if (!digest || !digest.includes('@sha256:')) throw new Error('ビルド済みイメージのdigestを確認できません。');
   gcloud(['run', 'deploy', 'healthcheck', `--image=${digest}`, `--region=${region}`, `--service-account=${account('healthcheck-api')}`,
-    '--allow-unauthenticated', '--ingress=all', '--cpu=1', '--memory=512Mi', '--cpu-throttling', '--min=0', '--max-instances=1',
+    '--allow-unauthenticated', '--ingress=all', '--cpu=1', '--memory=1Gi', '--cpu-throttling', '--min=0', '--max-instances=1',
     '--concurrency=40', '--timeout=30s', `--set-env-vars=GOOGLE_CLOUD_PROJECT=${project}`, '--port=8080']);
   await setServiceLimits();
   gcloud(['run', 'jobs', 'deploy', job, `--image=${digest}`, `--region=${region}`, `--service-account=${account('healthcheck-sync')}`,

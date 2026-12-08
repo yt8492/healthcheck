@@ -33,12 +33,12 @@ internal class CachedStore(private val source: ReadStore, clock: () -> Long) : R
     private val states = ReadCache<String, SyncState>(metrics.size, clock)
     private val sleep = ReadCache<TimeRange, List<SleepSession>>(16, clock)
     private val heart = listOf("1m", "5m", "1h", "1d").associateWith { ReadCache<TimeRange, HeartDisplay>(16, clock) }
-    private val activity = ActivityMetric.entries.associateWith { ReadCache<TimeRange, List<ActivitySample>>(2, clock) }
+    private val activity = ActivityMetric.entries.associateWith { ReadCache<Pair<TimeRange, String>, ActivityDisplay>(2, clock) }
 
     override fun state(metric: String) = states.get(metric) { source.state(metric) }
     override fun sleep(range: TimeRange) = sleep.get(range) { source.sleep(range) }
     override fun heart(range: TimeRange, resolution: String) =
         heart.getValue(resolution).get(range) { source.heart(range, resolution) }
-    override fun activity(metric: ActivityMetric, range: TimeRange) =
-        activity.getValue(metric).get(range) { source.activity(metric, range) }
+    override fun activity(metric: ActivityMetric, range: TimeRange, resolution: String) =
+        activity.getValue(metric).get(range to resolution) { source.activity(metric, range, resolution) }
 }

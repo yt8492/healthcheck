@@ -13,7 +13,7 @@ internal interface ReadStore {
     fun state(metric: String): SyncState
     fun heart(range: TimeRange, resolution: String): HeartDisplay
     fun sleep(range: TimeRange): List<SleepSession>
-    fun activity(metric: ActivityMetric, range: TimeRange): List<ActivitySample>
+    fun activity(metric: ActivityMetric, range: TimeRange, resolution: String): ActivityDisplay
 }
 
 internal fun openDatabase(
@@ -119,11 +119,12 @@ internal class FirestoreStore(
     fun leaseRef(metric: String) = db.document("jobLease/$metric")
     fun heartRef(start: Long) = db.document("seriesHourly/heart-rate_${iso(start)}")
     fun activityCollection(metric: ActivityMetric) = db.collection("activityHourly/${metric.key}/hours")
+    fun activityDays(metric: ActivityMetric) = db.collection("activityDaily/${metric.key}/days")
     fun displayRef(start: Long, daily: Boolean) =
         db.collection(if (daily) "heartDisplayDaily" else "heartDisplayHourly").document(iso(start))
 
     // 90日分のスナップショットを一度に保持しない。
-    private fun <T> batches(refs: List<DocumentReference>, read: (DocumentSnapshot) -> T): List<T> =
+    internal fun <T> batches(refs: List<DocumentReference>, read: (DocumentSnapshot) -> T): List<T> =
         refs.chunked(128).flatMap { batch -> db.getAll(*batch.toTypedArray()).get().map(read) }
 
     override fun state(metric: String) = stateRef(metric).get().get().readState()
@@ -137,20 +138,10 @@ internal class FirestoreStore(
             .sortedWith(compareBy(SleepSession::endTime, SleepSession::id))
     }
 
-    override fun activity(metric: ActivityMetric, range: TimeRange): List<ActivitySample> {
-        val collection = activityCollection(metric)
-        val start = range.start
-        val cutoff = retentionStart(clock())
-        val result = MutableList(range.minutes) { ActivitySample.Missing }
-        batches(range.hours().map { collection.document(iso(it)) }) { doc ->
-            val hour = millis(doc.id)
-            doc.activityValues(metric, hour).forEachIndexed { i, point ->
-                val time = hour + i * MINUTE
-                val index = ((time - start) / MINUTE).toInt()
-                if (index in result.indices && time >= cutoff) result[index] = point
-            }
-        }
-        return result
+    override fun activity(metric: ActivityMetric, range: TimeRange, resolution: String): ActivityDisplay {
+        if (resolution != "1d") return activityDisplay(range, activitySamples(metric, range), resolution)
+        val days = dailyActivity(metric, range)
+        return ActivityDisplay(days, activitySummary(days))
     }
 
     override fun heart(range: TimeRange, resolution: String): HeartDisplay {
