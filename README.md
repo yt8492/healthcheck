@@ -39,6 +39,12 @@ GOOGLE_CLOUD_PROJECT=demo-healthcheck FIRESTORE_EMULATOR_HOST=127.0.0.1:8080 npm
 
 ## Androidアプリ
 
+Android 8.0以上の端末で[最新版のAPKをダウンロード](https://github.com/yt8492/healthcheck/releases/latest/download/healthcheck-android.apk)して開きます。初回は、ダウンロードに使ったブラウザやファイル管理アプリからのインストールをAndroidの設定で許可してください。更新時は新しいAPKを上書きインストールすると、心拍通知の設定を引き継げます。
+
+[GitHub Releases](https://github.com/yt8492/healthcheck/releases)には、各バージョンのAPK、SHA-256チェックサム、署名証明書のフィンガープリントを掲載します。
+
+### 開発用ビルド
+
 Android SDK Platform 37（`platforms;android-37.0`）をインストールし、`ANDROID_HOME`または`local.properties`の`sdk.dir`でSDKの場所を指定します。Webとバックエンドだけをビルドする場合はAndroid SDKは不要です。
 
 ```sh
@@ -61,6 +67,18 @@ adb reverse tcp:3001 tcp:3001
 - マヤミト本人の1分平均がしきい値を下回ると、測定日時（JST）を添えて通知します。しきい値以上の記録が来るまで再通知しません。取得の合間に回復しても低下は検出し、複数回の低下は1件にまとめます。欠損は判定に使いません。
 - 同期の遅れを考慮し、設定間隔に1時間を足した範囲を毎回取得します。上限は直近48時間です。通知の有効化やしきい値変更より前の記録、同期状態が正常でないときの応答は通知対象から外します。範囲外の低下は検出できないため、緊急時の判断には使えません。
 - 設定と重複防止用の日時は端末のDataStoreに保存します。オフにすると定期実行を解除し、判定用の日時と表示中の通知を消去します。
+
+### GitHub Releasesへの配布
+
+Android SDK Build-Tools 37.0.0をインストールし、`ANDROID_HOME`を設定します。公開には認証済みのGitHub CLI（`gh`）を使います。
+
+配布用の`release.jks`をプロジェクト直下に置き、初回のみ`keystore.properties.example`を`keystore.properties`にコピーして、鍵の別名とパスワードを記入します。`keyPassword`が空なら`storePassword`を使います。`release.jks`と`keystore.properties`はGitの対象外です。上書き更新には同じ署名鍵が必要なので、鍵とパスワードは安全な場所にバックアップしてください。
+
+1. [androidApp/build.gradle.kts](androidApp/build.gradle.kts)の`versionCode`を前回より大きくし、`versionName`を更新して、配布するコミットをGitHubにpushします。
+2. `npm run release:android`でテスト、Lint、ビルド、署名、検証を実行します。`dist/android/`に`healthcheck-android.apk`と`healthcheck-android.apk.sha256`ができます。このコマンドだけでは公開しません。
+3. `npm run release:android -- --publish`で同じ処理を実行し、現在のコミットに`android-v<versionName>`のタグを付けて一般公開します。先に内容を確認する場合は`--publish`の代わりに`--draft`を指定し、作成された下書きをGitHubで公開します。
+
+公開時には前回のAndroid版APKと署名証明書、バージョンコードを照合します。ダウンロードした2ファイルを同じディレクトリに置くと、`shasum -a 256 -c healthcheck-android.apk.sha256`でAPKの一致を確認できます。
 
 ## 本人のデータを接続する
 

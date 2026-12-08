@@ -13,8 +13,12 @@ jobs:
         with:
           distribution: temurin
           java-version: '25'
-      - run: sdkmanager "platforms;android-37.0"
-      - run: ./gradlew :androidApp:testDebugUnitTest :androidApp:lintDebug :androidApp:assembleDebug
+      - name: Ensure Android SDK Platform 37 is installed
+        run: |
+          if [ ! -f "$ANDROID_HOME/platforms/android-37.0/android.jar" ]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0"
+          fi
+      - run: ./gradlew :androidApp:testDebugUnitTest :androidApp:lintDebug :androidApp:assembleDebug :androidApp:assembleRelease
 
   verify:
     runs-on: ubuntu-latest

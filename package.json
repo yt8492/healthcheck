@@ -13,6 +13,7 @@
     "build": "npm run build:api && npm run build:web",
     "build:site": "npm --prefix site run build",
     "build:hosting": "node scripts/build-hosting.mjs",
+    "release:android": "node scripts/release-android.mjs",
     "start": "node --env-file-if-exists=.env scripts/backend.mjs",
     "check": "npm run check:api && npm run check:web",
     "test": "npm run test:api && npm run test:web",

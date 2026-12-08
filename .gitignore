@@ -15,5 +15,11 @@ playwright-report/
 .kotlin/
 build/
 local.properties
+*.jks
+*.keystore
+*.p12
+keystore.properties
+signing.properties
+key.properties
 .idea/
 *.iml
