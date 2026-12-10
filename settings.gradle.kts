@@ -14,4 +14,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "healthcheck"
-include(":shared", ":frontend", ":backend", ":androidApp")
+include(":shared", ":frontend", ":backend:api", ":backend:sync", ":backend:storage", ":androidApp")

@@ -4,7 +4,7 @@ Google Health APIから本人の心拍・睡眠・活動を取得し、Firestore
 
 ## アーキテクチャ
 
-バックエンドは東京リージョン（`asia-northeast1`）のCloud Runで動きます。同期ジョブ `healthcheck-sync` と公開API `healthcheck` は同じコンテナイメージを使い、[実行コマンドとサービスアカウント](docs/cloud-operations.md#構成と権限)を分けています。
+バックエンドは東京リージョン（`asia-northeast1`）のCloud Runで動きます。公開API `healthcheck` と同期ジョブ `healthcheck-sync` はそれぞれ専用のコンテナイメージと[サービスアカウント](docs/cloud-operations.md#構成と権限)を使い、個別に更新できます。
 
 ![Cloud Run JobがSecret Managerの認証情報でGoogle Health APIから健康データを取得し、Firestoreに保存。WebとAndroidはFirebase Hosting経由でCloud Run Serviceの公開APIにアクセスする。](docs/architecture.svg)
 
@@ -19,7 +19,13 @@ Secret Managerから本人の[OAuth認証情報](docs/cloud-operations.md#oauth�
 | [shared](shared/) | Kotlin Multiplatform（JVM、Wasm、Android） | 公開APIのデータ型、日時と粒度の検証、睡眠の集計 |
 | [frontend](frontend/) | Compose Multiplatform（Wasm、Android） | 共通ダッシュボードとKtor Client、Webの起動と履歴管理、Androidの通信とフォント |
 | [androidApp](androidApp/) | Android 8.0以上 | アプリの起動、表示状態の復元、心拍通知の設定と定期実行 |
-| [backend](backend/) | Kotlin/JVM、Ktor Server | 読み取りAPI、Firestore、Google Health連携、同期・集計・期限削除のCLI |
+| [backend:api](backend/api/) | Kotlin/JVM、Ktor Server | 公開API、読み取りキャッシュ、Swagger UI、OpenAPI仕様の生成 |
+| [backend:sync](backend/sync/) | Kotlin/JVM、Ktor Client | GoogleアカウントのOAuth連携、Google Health APIからの同期、再集計・期限削除のCLI |
+| [backend:storage](backend/storage/) | Kotlin/JVM、Firestore | データの読み書き、表示用集計、同期ロック、保存期限の管理 |
+
+APIと同期CLIはそれぞれ `:backend:storage` に依存し、そこから `:shared` の型を使います。両方のアプリを組み合わせるのは、親プロジェクト `:backend` の[結合テスト](backend/src/integrationTest/kotlin/healthcheck/BackendIntegrationTest.kt)だけです。
+
+Gradleから直接起動する場合は、APIには `./gradlew :backend:api:run` を使います。同期CLIで使えるコマンドは `./gradlew :backend:sync:run --args='--help'` で確認できます。`.env` の設定を使う場合は、以下のnpmコマンドで起動してください。
 
 ## ローカル起動
 
@@ -185,11 +191,11 @@ GOOGLE_CLOUD_PROJECT=YOUR_PROJECT_ID npm run aggregate:activity -- --from RFC333
 
 ### OpenAPIとSwagger UI
 
-[ルート](backend/src/main/kotlin/healthcheck/api/Routes.kt)に付けたKtorの`describe`、[APIの説明とパラメーター](backend/src/main/kotlin/healthcheck/api/ApiSpec.kt)、[共通のレスポンス型](shared/src/commonMain/kotlin/healthcheck/Models.kt)を変更したら、次のコマンドで[OpenAPI 3.1のJSON](docs/openapi.json)を更新し、差分を一緒にコミットします。生成時にFirestoreとGoogleの認証情報は使いません。
+[ルート](backend/api/src/main/kotlin/healthcheck/api/Routes.kt)に付けたKtorの`describe`、[APIの説明とパラメーター](backend/api/src/main/kotlin/healthcheck/api/ApiSpec.kt)、[共通のレスポンス型](shared/src/commonMain/kotlin/healthcheck/Models.kt)を変更したら、次のコマンドで[OpenAPI 3.1のJSON](docs/openapi.json)を更新し、差分を一緒にコミットします。生成時にFirestoreとGoogleの認証情報は使いません。
 
 ```sh
-./gradlew :backend:generateOpenApi
-./gradlew :backend:checkOpenApi
+./gradlew :backend:api:generateOpenApi
+./gradlew :backend:api:checkOpenApi
 ```
 
 `npm run check`と`:backend:check`でも生成結果とリポジトリ内のJSONを照合します。起動後は[Swagger UI](http://127.0.0.1:3001/api/docs)から各APIを試せます。[仕様のJSON](http://127.0.0.1:3001/api/openapi.json)はビルド時に同梱されるので、更新後はバックエンドを再ビルドして起動してください。
@@ -233,7 +239,9 @@ GOOGLE_CLOUD_PROJECT=YOUR_PROJECT_ID npm run sync
 
 ## 検証・ビルド
 
-`npm run check`は運用スクリプトとE2Eの型、OpenAPIの差分、Compose Webのコンパイルを確認します。`npm test`は共通処理をJVMとWasmの両方で実行し、KtorとCompose Webもテストします。KotlinのブラウザテストにはChrome/Chromiumが必要です。macOSの標準位置にあるGoogle Chromeは自動検出し、その他の環境では`CHROME_BIN`で実行ファイルを指定します。
+`npm run check`は運用スクリプトとE2Eの型、OpenAPIの差分、Compose Webのコンパイルを確認します。`npm test`は共通処理をJVMとWasmの両方で実行し、API、同期CLI、保存処理、Compose Webもテストします。KotlinのブラウザテストにはChrome/Chromiumが必要です。macOSの標準位置にあるGoogle Chromeは自動検出し、その他の環境では`CHROME_BIN`で実行ファイルを指定します。
+
+バックエンドだけを検証する場合は `npm run test:backend`、モジュールごとに実行する場合は `npm run test:api`、`npm run test:sync`、`npm run test:storage` を使います。Firestoreを使う結合テストは `npm run test:emulator` で別途実行します。
 
 ```sh
 npm run check
@@ -248,9 +256,15 @@ npm run build
 GOOGLE_CLOUD_PROJECT=demo-healthcheck FIRESTORE_EMULATOR_HOST=127.0.0.1:8080 PORT=3001 npm start
 ```
 
-`npm run build:api`（`./gradlew :backend:installDist`）はAPIと同期CLIを`backend/build/install/backend`に、`npm run build:web`はCompose Webだけをビルドします。`npm run build`は両方を生成します。`npm start`でビルド済みのAPIと画面を同じポートで起動できます。Webの成果物は`dist/web`です。開発用の`npm run dev`はAPIとGradleの継続ビルドを同時に起動し、画面からの`/api`リクエストをAPIへ中継します。
+| コマンド | ビルド対象 | 出力先 |
+| --- | --- | --- |
+| `npm run build:api` | 公開API | `backend/api/build/install/api` |
+| `npm run build:sync` | 同期CLI | `backend/sync/build/install/sync` |
+| `npm run build:web` | Compose Web | `dist/web` |
 
-Cloud Run向けに`Dockerfile`を用意しています。コンテナはGradleの`:backend:installDist`で生成したAPIと同期CLIを含み、ダッシュボードはFirebase Hostingから配信します。Serviceは`/app/bin/backend`、Jobは`/app/bin/backend sync`を実行します。同期プロセスは`GOOGLE_HEALTH_CREDENTIAL_SECRET=projects/…/secrets/…/versions/latest`で`{client_id,client_secret,refresh_token}`のJSONを読み取ります。閲覧用プロセスはFirestoreの読み取り専用で、この秘密への権限を持ちません。
+`npm run build:backend`（`./gradlew :backend:installDist`）でAPIと同期CLIを、`npm run build`でWebを含む3つをビルドします。`npm start`でビルド済みのAPIと画面を同じポートで起動できます。開発用の`npm run dev`はAPIとGradleの継続ビルドを同時に起動し、画面からの`/api`リクエストをAPIへ中継します。
+
+[Dockerfile](Dockerfile)のビルドターゲットは `api` と `sync` です。Cloud Run Serviceは `/app/bin/api`、Jobは `/app/bin/sync sync` を実行します。同期プロセスは`GOOGLE_HEALTH_CREDENTIAL_SECRET=projects/…/secrets/…/versions/latest`で`{client_id,client_secret,refresh_token}`のJSONを読み取ります。閲覧用プロセスはFirestoreの読み取り専用で、この秘密への権限を持ちません。
 
 ## Compose Web
 
@@ -270,7 +284,9 @@ Google Cloud CLIで対象プロジェクトのオーナーとしてログイン�
 npm run cloud:deploy -- --project YOUR_PROJECT_ID --region asia-northeast1
 ```
 
-APIの有効化、専用サービスアカウントと権限、認証情報のSecret登録、コンテナビルド、Service/Jobのデプロイ、初回同期の完了確認、15分ごとのScheduler設定を行い、公開APIのURLを出力します。既存DBと異なるリージョンは拒否します。ダッシュボードの公開は別途Firebase Hostingで行います。既存Secretが心拍だけの場合は、再接続後に`cloud:credentials`で睡眠権限付きの認証情報を登録してから更新します。
+既存環境で片方だけを更新するには、上のコマンドに `--target api` または `--target sync` を追加します。APIだけの更新では同期ジョブを実行しません。
+
+初回や一括更新では、APIの有効化、専用サービスアカウントと権限、認証情報のSecret登録、コンテナビルド、Service/Jobのデプロイ、初回同期の完了確認、15分ごとのScheduler設定を行い、公開APIのURLを出力します。既存DBと異なるリージョンは拒否します。ダッシュボードの公開は別途Firebase Hostingで行います。既存Secretが心拍だけの場合は、再接続後に`cloud:credentials`で睡眠権限付きの認証情報を登録してから更新します。
 
 ビルドに送るソースは`.gcloudignore`で限定し、OAuthの実際の値が含まれないか送信前に検査します。Cloud Storageにはビルド用のソースを一時配置して1日経過後に削除します。心拍データやOAuth JSONをビルド用Storageへ送ることはありません。詳しい確認・停止・再接続・ロールバック手順は[クラウド運用](./docs/cloud-operations.md)にあります。
 

@@ -1,22 +1,34 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Response } from '@playwright/test';
 import { boot, click, jump, reveal } from './compose.js';
 
 test('睡眠の全ページ・日ごとの内訳・詳細・前後の期間入力', async ({ page }, info) => {
-  let cursorRequests = 0;
-  page.on('request', req => { if (req.url().includes('/api/v1/sleep?') && new URL(req.url()).searchParams.has('cursor')) cursorRequests++; });
+  const responses: Response[] = [];
+  page.on('response', res => { if (new URL(res.url()).pathname === '/api/v1/sleep') responses.push(res); });
+  const days = page.getByRole('button', { name: /^[+−] \d{4}-\d\d-\d\d · 睡眠/ });
+  async function checkWakeDates(minimumDays: number) {
+    // 90日間の両端に昼寝と夜の睡眠があると、JSTの起床日は91日にまたがる。
+    await expect(days.nth(minimumDays - 1)).toBeAttached();
+    const range = new URL(page.url()).searchParams;
+    const pages = responses.filter(res => {
+      const query = new URL(res.url()).searchParams;
+      return query.get('from') === range.get('from') && query.get('to') === range.get('to');
+    });
+    expect(pages.filter(res => new URL(res.url()).searchParams.has('cursor')).length).toBeGreaterThanOrEqual(3);
+    const sessions = (await Promise.all(pages.map(res => res.json() as Promise<{ sessions: { wakeDate: string }[] }>)))
+      .flatMap(result => result.sessions);
+    await expect(days).toHaveCount(new Set(sessions.map(s => s.wakeDate)).size);
+  }
   await boot(page);
   await click(page, page.getByRole('button', { name: '90日', exact: true }));
   await jump(page, '睡眠');
-  const days = page.getByRole('button', { name: /^[+−] \d{4}-\d\d-\d\d · 睡眠/ });
-  await expect(days).toHaveCount(90);
-  expect(cursorRequests).toBeGreaterThanOrEqual(3);
+  await checkWakeDates(90);
   const bookmark = new URL(page.url());
   bookmark.searchParams.set('from', new Date(Date.parse(bookmark.searchParams.get('from')!) + 86_400_000).toISOString());
   const saved = bookmark.href;
   await boot(page, saved);
   await jump(page, '睡眠');
   await expect(page).toHaveURL(saved);
-  await expect(days).toHaveCount(89);
+  await checkWakeDates(89);
   await click(page, days.first());
   await click(page, page.getByRole('button', { name: /^\+ 詳細を見る/ }).first());
   await reveal(page, page.getByText(/^実際の終了：/));

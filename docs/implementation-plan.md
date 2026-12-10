@@ -193,7 +193,10 @@ Cloud Run Jobには実行1回あたり最低1分の課金時間がある。30日
 ```text
 shared/                    Kotlin共通のAPI型、日時、粒度、睡眠集計
 frontend/                  Compose Webのダッシュボード
-backend/                   Ktor Server、Firestore、Google Health連携、同期CLIとEmulator検証
+backend/api/               Ktor Server、公開APIとOpenAPI仕様
+backend/sync/              Google Health連携と同期CLI
+backend/storage/           Firestoreへの保存、読み取りと集計
+backend/src/integrationTest/  同期から公開APIまでのEmulator検証
 scripts/                   起動、ビルド、クラウド反映の補助スクリプト
 infra/                     gcloud設定・反映手順、Firestoreルールとインデックス
 tests/e2e/                 Playwrightによるブラウザ検証

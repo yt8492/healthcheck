@@ -1,6 +1,7 @@
 steps:
   - name: gcr.io/cloud-builders/docker
-    args: [build, '--tag', '${_IMAGE}', .]
+    env: ['DOCKER_BUILDKIT=1']
+    args: [build, '--target', '${_TARGET}', '--tag', '${_IMAGE}', .]
 images: ['${_IMAGE}']
 options:
   logging: CLOUD_LOGGING_ONLY

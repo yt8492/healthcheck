@@ -6,7 +6,7 @@ import { z } from 'zod';
 
 const { values, positionals } = parseArgs({ allowPositionals: true, options: {
   project: { type: 'string' }, region: { type: 'string', default: 'asia-northeast1' },
-  image: { type: 'string' },
+  target: { type: 'string' }, image: { type: 'string' },
   'token-file': { type: 'string', default: '.local/google-health-tokens.json' }, help: { type: 'boolean' },
 } });
 const command = positionals[0];
@@ -16,6 +16,7 @@ const credentialFile = resolve(values['token-file']!);
 const root = resolve('.');
 const secret = 'healthcheck-google-health-oauth';
 const repository = 'healthcheck';
+const bucket = `gs://${project}-healthcheck-build-source`;
 const job = 'healthcheck-sync';
 const scheduler = 'healthcheck-sync-every-15m';
 const account = (name: string) => `${name}@${project}.iam.gserviceaccount.com`;
@@ -57,7 +58,9 @@ async function auditUpload() {
     'gradle/wrapper/gradle-wrapper.jar', 'gradle/wrapper/gradle-wrapper.properties',
     'gradle/libs.versions.toml', 'settings.gradle.kts', 'build.gradle.kts', 'frontend/build.gradle.kts',
     'androidApp/build.gradle.kts', 'backend/build.gradle.kts', 'shared/build.gradle.kts', 'docs/openapi.json',
-    'backend/src/main/kotlin/healthcheck/Application.kt', 'backend/src/main/kotlin/healthcheck/sync/SyncMain.kt',
+    'backend/api/build.gradle.kts', 'backend/sync/build.gradle.kts', 'backend/storage/build.gradle.kts',
+    'backend/api/src/main/kotlin/healthcheck/Application.kt', 'backend/sync/src/main/kotlin/healthcheck/sync/SyncMain.kt',
+    'backend/storage/src/main/kotlin/healthcheck/storage/FirestoreStore.kt',
     'shared/src/commonMain/kotlin/healthcheck/Models.kt']) {
     if (!files.includes(required)) throw new Error(`送信対象にビルド必須ファイルがありません: ${required}`);
   }
@@ -115,28 +118,7 @@ async function setServiceLimits() {
   console.log('Cloud Run Service全体のスケーリング: 最小0・最大1。');
 }
 
-async function main() {
-  if (values.help || !command) {
-    console.log('deploy|credentials --project YOUR_PROJECT_ID [--region asia-northeast1] [--token-file /path/to/token.json] [--image IMAGE_DIGEST]');
-    return;
-  }
-  if (!project || !/^[a-z][a-z0-9-]{4,61}[a-z0-9]$/.test(project)) throw new Error('--projectに対象のプロジェクトIDを明示してください。');
-  if (!['deploy', 'credentials'].includes(command) || !/^[a-z]+-[a-z]+[0-9]+$/.test(region)) throw new Error('コマンドまたはリージョンが不正です。--helpを参照してください。');
-  const imagePrefix = `${region}-docker.pkg.dev/${project}/${repository}/healthcheck`;
-  if (values.image && (!values.image.startsWith(`${imagePrefix}@`) || !/^sha256:[a-f0-9]{64}$/.test(values.image.slice(imagePrefix.length + 1)))) {
-    throw new Error('--imageには対象プロジェクトのhealthcheck Repositoryのdigestを指定してください。');
-  }
-  const db = json<{ locationId: string; type: string }>(['firestore', 'databases', 'describe', '--database=(default)']);
-  if (db.locationId !== region || db.type !== 'FIRESTORE_NATIVE') throw new Error('既存のFirestore Native DBと同じリージョンを指定してください。DBの移動や新規作成はしません。');
-  const billing = json<{ billingEnabled: boolean }>(['billing', 'projects', 'describe', project]);
-  if (!billing.billingEnabled) throw new Error('対象プロジェクトでCloud Billingを有効にしてください。');
-  gcloud(['services', 'enable', 'run.googleapis.com', 'cloudbuild.googleapis.com', 'artifactregistry.googleapis.com',
-    'secretmanager.googleapis.com', 'cloudscheduler.googleapis.com', 'iam.googleapis.com']);
-  await ensureSecret();
-  if (command === 'credentials') { await uploadCredentials(); return; }
-
-  await auditUpload();
-  await checkFirestoreRules();
+async function provision(project: string) {
   for (const name of ['healthcheck-api', 'healthcheck-sync', 'healthcheck-scheduler', 'healthcheck-build']) {
     const existing = gcloud(['iam', 'service-accounts', 'list', `--filter=email:${account(name)}`, '--format=value(email)'], true);
     if (!existing.split('\n').includes(account(name))) gcloud(['iam', 'service-accounts', 'create', name, `--display-name=${name}`]);
@@ -148,7 +130,6 @@ async function main() {
   gcloud(['artifacts', 'repositories', 'set-cleanup-policies', repository, `--location=${region}`,
     '--policy=infra/artifact-cleanup.json', '--no-dry-run']);
 
-  const bucket = `gs://${project}-healthcheck-build-source`;
   const buckets = json<{ name: string }[]>(['storage', 'buckets', 'list']);
   if (!buckets.some(item => item.name === bucket.slice(5))) {
     gcloud(['storage', 'buckets', 'create', bucket, `--location=${region}`, '--uniform-bucket-level-access', '--public-access-prevention']);
@@ -173,25 +154,41 @@ async function main() {
       gcloud(['firestore', 'indexes', 'fields', 'update', fieldName, `--collection-group=${collection}`, '--database=(default)', '--disable-indexes']);
     }
   }
+}
 
-  let digest = values.image;
-  if (!digest) {
-    const tag = new Date().toISOString().replace(/[^0-9]/g, '');
-    const image = `${imagePrefix}:${tag}`;
-    gcloud(['builds', 'submit', '.', '--config=infra/cloudbuild.yaml', '--ignore-file=.gcloudignore', `--region=${region}`,
-      `--service-account=projects/${project}/serviceAccounts/${account('healthcheck-build')}`,
-      `--gcs-source-staging-dir=${bucket}/source`, `--substitutions=_IMAGE=${image}`]);
-    // タグの付け替えに影響されない同一のdigestをServiceとJobに使う。
-    const built = json<{ image_summary: { fully_qualified_digest: string } }>(['artifacts', 'docker', 'images', 'describe', image]);
-    digest = built.image_summary.fully_qualified_digest;
+type Target = 'api' | 'sync';
+const imageName = (target: Target) => `${region}-docker.pkg.dev/${project}/${repository}/healthcheck-${target}`;
+
+function verifyDigest(target: Target, digest: string): string {
+  const prefix = `${imageName(target)}@sha256:`;
+  if (!digest?.startsWith(prefix) || !/^[a-f0-9]{64}$/.test(digest.slice(prefix.length))) {
+    throw new Error(`${target}用のイメージを${prefix}DIGESTの形式で指定してください。`);
   }
-  if (!digest || !digest.includes('@sha256:')) throw new Error('ビルド済みイメージのdigestを確認できません。');
+  return digest;
+}
+
+function buildImage(target: Target): string {
+  const tag = new Date().toISOString().replace(/[^0-9]/g, '');
+  const image = `${imageName(target)}:${tag}`;
+  gcloud(['builds', 'submit', '.', '--config=infra/cloudbuild.yaml', '--ignore-file=.gcloudignore', `--region=${region}`,
+    `--service-account=projects/${project}/serviceAccounts/${account('healthcheck-build')}`,
+    `--gcs-source-staging-dir=${bucket}/source`, `--substitutions=_TARGET=${target},_IMAGE=${image}`]);
+  const built = json<{ image_summary: { fully_qualified_digest: string } }>(['artifacts', 'docker', 'images', 'describe', image]);
+  return verifyDigest(target, built.image_summary.fully_qualified_digest);
+}
+
+async function deployApi(digest: string) {
   gcloud(['run', 'deploy', 'healthcheck', `--image=${digest}`, `--region=${region}`, `--service-account=${account('healthcheck-api')}`,
     '--allow-unauthenticated', '--ingress=all', '--cpu=1', '--memory=1Gi', '--cpu-throttling', '--min=0', '--max-instances=1',
     '--concurrency=40', '--timeout=30s', `--set-env-vars=GOOGLE_CLOUD_PROJECT=${project}`, '--port=8080']);
   await setServiceLimits();
+  const url = gcloud(['run', 'services', 'describe', 'healthcheck', `--region=${region}`, '--format=value(status.url)'], true);
+  console.log(`公開URL: ${url}`);
+}
+
+function deploySync(digest: string) {
   gcloud(['run', 'jobs', 'deploy', job, `--image=${digest}`, `--region=${region}`, `--service-account=${account('healthcheck-sync')}`,
-    '--command=/app/bin/backend', '--args=sync', '--tasks=1', '--parallelism=1', '--cpu=1', '--memory=512Mi',
+    '--command=/app/bin/sync', '--args=sync', '--tasks=1', '--parallelism=1', '--cpu=1', '--memory=512Mi',
     '--max-retries=0', '--task-timeout=540s',
     `--set-env-vars=GOOGLE_CLOUD_PROJECT=${project},GOOGLE_HEALTH_CREDENTIAL_SECRET=projects/${project}/secrets/${secret}/versions/latest`]);
   gcloud(['run', 'jobs', 'add-iam-policy-binding', job, `--region=${region}`,
@@ -207,8 +204,44 @@ async function main() {
     '--message-body={}', '--attempt-deadline=60s',
     '--max-retry-attempts=0', '--max-retry-duration=0s', `--oauth-service-account-email=${account('healthcheck-scheduler')}`,
     '--oauth-token-scope=https://www.googleapis.com/auth/cloud-platform']);
-  const url = gcloud(['run', 'services', 'describe', 'healthcheck', `--region=${region}`, '--format=value(status.url)'], true);
-  console.log(`公開URL: ${url}\n定期同期: Asia/Tokyo、15分ごと（${scheduler}）`);
+  console.log(`定期同期: Asia/Tokyo、15分ごと（${scheduler}）`);
+}
+
+async function main() {
+  if (values.help || !command) {
+    console.log('deploy|credentials --project YOUR_PROJECT_ID [--region asia-northeast1] [--token-file /path/to/token.json] [--target api|sync [--image IMAGE_DIGEST]]');
+    return;
+  }
+  if (!project || !/^[a-z][a-z0-9-]{4,61}[a-z0-9]$/.test(project)) throw new Error('--projectに対象のプロジェクトIDを明示してください。');
+  if (!['deploy', 'credentials'].includes(command) || !/^[a-z]+-[a-z]+[0-9]+$/.test(region)) throw new Error('コマンドまたはリージョンが不正です。--helpを参照してください。');
+  const target = values.target;
+  if (target !== undefined && (command !== 'deploy' || (target !== 'api' && target !== 'sync'))) {
+    throw new Error('deployの--targetにはapiまたはsyncを指定してください。');
+  }
+  if (values.image !== undefined) {
+    if (!target) throw new Error('--imageを使う場合は--targetで反映先を指定してください。');
+    verifyDigest(target, values.image);
+  }
+  const db = json<{ locationId: string; type: string }>(['firestore', 'databases', 'describe', '--database=(default)']);
+  if (db.locationId !== region || db.type !== 'FIRESTORE_NATIVE') throw new Error('既存のFirestore Native DBと同じリージョンを指定してください。DBの移動や新規作成はしません。');
+  const billing = json<{ billingEnabled: boolean }>(['billing', 'projects', 'describe', project]);
+  if (!billing.billingEnabled) throw new Error('対象プロジェクトでCloud Billingを有効にしてください。');
+  // 個別更新では既存の共通基盤を使い、APIの更新時にSecretや同期ジョブを変更しない。
+  if (!target) {
+    gcloud(['services', 'enable', 'run.googleapis.com', 'cloudbuild.googleapis.com', 'artifactregistry.googleapis.com',
+      'secretmanager.googleapis.com', 'cloudscheduler.googleapis.com', 'iam.googleapis.com']);
+    await ensureSecret();
+    if (command === 'credentials') { await uploadCredentials(); return; }
+  }
+  if (!values.image) await auditUpload();
+  await checkFirestoreRules();
+  if (!target) await provision(project);
+
+  // 一括更新では両方のビルドが成功してからCloud Runを変更する。
+  const api = target === 'sync' ? undefined : values.image ?? buildImage('api');
+  const sync = target === 'api' ? undefined : values.image ?? buildImage('sync');
+  if (api) await deployApi(api);
+  if (sync) deploySync(sync);
 }
 
 main().catch(error => { console.error(error instanceof Error ? error.message : 'Cloud設定に失敗しました。'); process.exitCode = 1; });

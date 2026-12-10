@@ -13,7 +13,7 @@
 | Cloud Run Job `healthcheck-sync` | 非公開、1タスク・並列1、1 vCPU / 512 MiB、上限540秒、タスク再試行0、48時間再取得後に90日超を削除 |
 | Cloud Scheduler `healthcheck-sync-every-15m` | `*/15 * * * *`、Asia/Tokyo、Google Cloud APIへのOAuth認証付きPOST、受付の再試行0 |
 | Secret `healthcheck-google-health-oauth` | DBと同じリージョンで管理する、本人の接続済みOAuth JSON。同期Jobだけが読み取る |
-| Artifact Registry `healthcheck` | 同じdigestのイメージをServiceとJobに使用。最新2世代を保持、他は1日以上経過後に削除 |
+| Artifact Registry `healthcheck` | `healthcheck-api` と `healthcheck-sync` のイメージをそれぞれ最新2世代保持し、それ以外は1日以上経過後に削除 |
 | Cloud Storage `PROJECT_ID-healthcheck-build-source` | 非公開のビルドソース一時置場。1日経過後に削除対象。健康データを置かない |
 
 | サービスアカウント | 付与する権限 |
@@ -57,7 +57,7 @@ sequenceDiagram
     Health-->>Job: 心拍・睡眠・活動
 ```
 
-[`npm run connect`](../README.md#本人のデータを接続する)で連携に成功すると、本人のPCに`.local/google-health-tokens.json`ができる。[保存する項目](../backend/src/main/kotlin/healthcheck/sync/Credentials.kt)はクライアントID、クライアントシークレット、リフレッシュトークン、許可されたスコープ、連携日時。ファイルの権限は`0600`で、Gitの管理対象から外している。
+[`npm run connect`](../README.md#本人のデータを接続する)で連携に成功すると、本人のPCに`.local/google-health-tokens.json`ができる。[保存する項目](../backend/sync/src/main/kotlin/healthcheck/sync/Credentials.kt)はクライアントID、クライアントシークレット、リフレッシュトークン、許可されたスコープ、連携日時。ファイルの権限は`0600`で、Gitの管理対象から外している。
 
 初回は`cloud:deploy`、[再連携時](#停止再開oauth再接続)は`cloud:credentials`でこのファイルをSecret Managerに登録する。アクセストークンとGoogle Healthの本人識別子は処理中だけ使い、ファイルやSecret Manager、Firestoreには保存しない。
 
@@ -69,15 +69,29 @@ Node.js 24、npm、ログイン済みGoogle Cloud CLI、対象プロジェクト
 npm ci
 npm run check
 npm test
-npm run build:api
+npm run build:backend
 npm run cloud:deploy -- --project YOUR_PROJECT_ID --region asia-northeast1
 ```
 
 初回は`.local/google-health-tokens.json`を必要とする。別の場所にある場合は`--token-file /absolute/path/token.json`を指定する。認証情報は`gcloud secrets versions add --data-file`から直接登録し、引数・ログ・ビルドソースに展開しない。既存の有効なSecretバージョンがある更新では、Secretを再登録しない。
 
-デプロイは既存リソースを名前で再利用する。実行途中で失敗した場合は、原因を修正して同じコマンドで再開できる。ビルド成功後の設定だけをやり直す場合は`--image asia-northeast1-docker.pkg.dev/YOUR_PROJECT_ID/healthcheck/healthcheck@sha256:DIGEST`を追加すると、そのイメージから再開する。初回同期が失敗した場合は定期起動を新規作成せず停止する。作成済みの定期起動がある再デプロイでは、その状態を保持する。
+初回と一括更新ではCloud BuildでAPIと同期CLIを1回ずつビルドする。両方のビルドに成功したら、それぞれのdigestを指定してCloud Runを更新する。Serviceは `/app/bin/api` でKtorを起動し、Jobは `/app/bin/sync sync` を実行する。Compose WebとフォントはFirebase Hostingで配信するため、このコマンドではHostingやDNSを変更しない。
 
-ServiceとJobは同じイメージdigestを使用する。Serviceは`/app/bin/backend`でKtorを起動し、Jobは`/app/bin/backend sync`を実行する。コンテナはAPIと同期CLIだけを含み、Compose WebとフォントはFirebase Hostingから配信する。`cloud:deploy`の出力にCloud RunのHTTPS URLが表示される。このコマンドはHostingやDNSを変更しない。
+### 片方だけ更新する
+
+サービスアカウントやSecretなどの共通設定が済んでいれば、更新対象を指定できる。
+
+```sh
+# APIだけを更新する。同期JobとSchedulerには触れない
+npm run cloud:deploy -- --project YOUR_PROJECT_ID --target api
+
+# 同期Jobだけを更新し、同期の成功を確認してからSchedulerを設定する
+npm run cloud:deploy -- --project YOUR_PROJECT_ID --target sync
+```
+
+同期に失敗した場合はSchedulerを新規作成せず、既存の定期起動はそのまま残す。Firestoreの保存形式を変更するときは、更新中に新旧のAPIと同期Jobが同じDBを使えるようにする。
+
+ビルド後にデプロイだけを再試行する場合は、上のコマンドに `--image` を追加する。たとえばAPIなら `--target api --image asia-northeast1-docker.pkg.dev/YOUR_PROJECT_ID/healthcheck/healthcheck-api@sha256:DIGEST` を指定する。同期Jobには `--target sync` と `healthcheck-sync` のdigestを使う。
 
 Kotlin版への切り替えでは、既存のFirestoreコレクションとOAuthのSecretを引き継ぐ。切り替えだけを目的とした再同期や再認可は不要。外部から`summary`と`status`を参照している場合は、[変更されたフィールド](../README.md#kotlin移行時のレスポンス変更)を確認する。切り替え後は`/api/openapi.json`と`/api/docs`も確認する。
 
@@ -164,7 +178,9 @@ External / Testingで発行したrefresh tokenは、このスコープでは原�
 ```sh
 gcloud run services update-traffic healthcheck --to-revisions=PREVIOUS_REVISION=100 --project=YOUR_PROJECT_ID --region=asia-northeast1
 # 戻すイメージに対応する方を実行
-# Kotlin/JVM版
+# 同期CLI専用イメージ
+gcloud run jobs update healthcheck-sync --image=PREVIOUS_IMAGE_DIGEST --command=/app/bin/sync --args=sync --project=YOUR_PROJECT_ID --region=asia-northeast1
+# 分割前のKotlin/JVM版
 gcloud run jobs update healthcheck-sync --image=PREVIOUS_IMAGE_DIGEST --command=/app/bin/backend --args=sync --project=YOUR_PROJECT_ID --region=asia-northeast1
 # 移行前のNode.js版
 gcloud run jobs update healthcheck-sync --image=PREVIOUS_IMAGE_DIGEST --command=node --args=dist/sync/cli.js,sync --project=YOUR_PROJECT_ID --region=asia-northeast1
