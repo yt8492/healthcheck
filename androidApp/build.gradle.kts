@@ -10,8 +10,8 @@ android {
         applicationId = "com.yt8492.healthcheck"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.compileSdk.get().toInt()
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "1.0.1"
         val site = "\"https://health.yt8492.com\""
         buildConfigField("String", "SITE_ORIGIN", site)
         buildConfigField("String", "API_ORIGIN", site)
