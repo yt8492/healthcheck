@@ -1,0 +1,252 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+     width="1120" height="760" viewBox="0 0 1120 760" role="img" aria-labelledby="title description" lang="ja">
+  <title id="title">Healthcheck のアーキテクチャ</title>
+  <desc id="description">本人が許可した OAuth 認証情報を Secret Manager に保存する。東京の Cloud Run Job が15分ごとに Google Health API から直近48時間分を取得し、Firestore に90日分を保存する。Web と Android は Firebase Hosting 経由で、読み取り専用の Cloud Run Service にアクセスする。</desc>
+  <style>
+    text { font: 17px Arial, "Hiragino Sans", "Noto Sans JP", "Yu Gothic", sans-serif; fill: #203147 }
+    .canvas { fill: #fff }
+    .region { fill: #f0f5fc; stroke: #d3e0f1 }
+    .box { fill: #fff; stroke: #cbd8e6; stroke-width: 1.5 }
+    .runtime { stroke: #6194de; stroke-width: 2 }
+    .heading { font-weight: 600; font-size: 18px; fill: #435873 }
+    .name { font-weight: 600; font-size: 19px }
+    .cloud { font-weight: 600; font-size: 22px; fill: #1959ab }
+    .detail { font-size: 16px; fill: #40536a }
+    .resource { font: 16px Menlo, Consolas, monospace; fill: #465d77 }
+    .role { font-weight: 600; font-size: 18px; fill: #1959ab }
+    .rule { stroke: #d4e0ee; stroke-width: 1.5 }
+    .glyph { fill: none; stroke: #526c8b; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round }
+    .link { fill: none; stroke: #486789; stroke-width: 2.4; marker-end: url(#arrow) }
+    .arrow { fill: #486789 }
+    .auth { stroke: #0b8076; stroke-dasharray: 7 5; marker-end: url(#auth-arrow) }
+    .auth-arrow { fill: #0b8076 }
+    .label { font-size: 16px; font-weight: 500; fill: #344f70; text-anchor: middle }
+    .credential { fill: #006d64 }
+    @media (prefers-color-scheme: dark) {
+      .canvas { fill: #0d1117 }
+      .region { fill: #131f30; stroke: #30455e }
+      .box { fill: #192435; stroke: #415772 }
+      .runtime { stroke: #669df6 }
+      .rule { stroke: #354c67 }
+      text { fill: #f1f6fd }
+      .heading, .resource, .detail, .label { fill: #c1d2ea }
+      .cloud, .role { fill: #95bfff }
+      .link, .glyph { stroke: #a9bedb }
+      .arrow { fill: #a9bedb }
+      .auth { stroke: #61d3c5 }
+      .auth-arrow, .credential { fill: #61d3c5 }
+    }
+  </style>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto">
+      <path class="arrow" d="M0 0 10 5 0 10Z"/>
+    </marker>
+    <marker id="auth-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto">
+      <path class="auth-arrow" d="M0 0 10 5 0 10Z"/>
+    </marker>
+  </defs>
+
+  <rect class="canvas" width="1120" height="760" rx="16"/>
+  <rect class="region" x="400" y="16" width="704" height="728" rx="18"/>
+  <text class="cloud" x="426" y="53">Google Cloud</text>
+  <text class="heading" x="1078" y="52" text-anchor="end">東京（asia-northeast1）</text>
+
+  <!-- 本人のPCから認証情報を登録する。破線は OAuth 認証情報の流れ。 -->
+  <text class="heading" x="24" y="52">初回・再連携時</text>
+  <g class="node" id="owner">
+    <rect class="box" x="24" y="76" width="248" height="124" rx="12"/>
+    <g class="glyph" transform="translate(42 99)">
+      <rect x="3" y="1" width="33" height="23" rx="3"/>
+      <path d="M0 29h39m-23-5h7"/>
+      <circle cx="19.5" cy="10" r="3"/>
+      <path d="M13 18q6.5-7 13 0"/>
+    </g>
+    <text class="name" x="96" y="122">本人のPC</text>
+    <text class="detail" x="44" y="153">Googleアカウントで許可</text>
+    <text class="detail" x="44" y="178">認証情報をローカルに保存</text>
+  </g>
+  <path class="link auth" d="M273 138H423"/>
+  <text class="label credential" x="349" y="124">認証情報を登録</text>
+
+  <g class="node" id="credentials">
+    <rect class="box" x="426" y="76" width="294" height="124" rx="12"/>
+    <use xlink:href="#icon-secret-manager" x="441" y="108" width="60" height="60"/>
+    <text class="name" x="511" y="118">Secret Manager</text>
+    <text class="detail" x="511" y="147">OAuthクライアント情報</text>
+    <text class="detail" x="511" y="172">リフレッシュトークン</text>
+  </g>
+  <path class="link auth" d="M573 201V265"/>
+  <text class="label credential" x="644" y="240">認証情報を取得</text>
+
+  <!-- 定期同期 -->
+  <g class="node" id="schedule">
+    <rect class="box" x="838" y="76" width="240" height="124" rx="12"/>
+    <use xlink:href="#icon-cloud-scheduler" x="850" y="110" width="56" height="56"/>
+    <text class="name" x="910" y="132">Cloud Scheduler</text>
+    <text class="detail" x="910" y="160">15分ごと</text>
+  </g>
+  <path class="link" d="M958 201V295Q958 309 944 309H723"/>
+  <text class="label" x="839" y="294">ジョブを起動</text>
+
+  <text class="heading" x="24" y="245">Googleのサービス</text>
+  <g class="node" id="oauth">
+    <rect class="box" x="24" y="268" width="248" height="78" rx="12"/>
+    <g class="glyph" transform="translate(44 290)">
+      <circle cx="23" cy="11" r="10"/>
+      <circle cx="26" cy="8" r="1.6"/>
+      <path d="M13 13 1 25v7h7v-5h5v-5l3-3"/>
+    </g>
+    <text class="name" x="87" y="314">Google OAuth 2.0</text>
+  </g>
+  <path class="link auth" d="M273 307H423"/>
+  <text class="label credential" x="349" y="292">アクセストークン</text>
+  <g class="node" id="health-api">
+    <rect class="box" x="24" y="368" width="248" height="82" rx="12"/>
+    <g class="glyph" transform="translate(43 392)">
+      <path d="M18 32 4 18C-7 6 8-6 18 5 28-6 43 6 32 18Z"/>
+      <path d="M1 16h10l4-6 5 12 4-6h11"/>
+    </g>
+    <text class="name" x="87" y="405">Google Health API</text>
+    <text class="resource" x="87" y="430">/v4/users/me</text>
+  </g>
+  <path class="link" d="M273 409H423"/>
+  <text class="label" x="349" y="395">直近48時間分</text>
+
+  <g class="node" id="sync">
+    <rect class="box runtime" x="426" y="268" width="294" height="182" rx="12"/>
+    <use xlink:href="#icon-cloud-run" x="444" y="291" width="64" height="64"/>
+    <text class="name" x="518" y="318">Cloud Run Job</text>
+    <text class="resource" x="518" y="345">healthcheck-sync</text>
+    <path class="rule" d="M448 373H698"/>
+    <text class="role" x="573" y="416" text-anchor="middle">定期同期・集計</text>
+  </g>
+  <path class="link" d="M721 409H835"/>
+  <text class="label" x="779" y="395">保存・削除</text>
+
+  <g class="node" id="database">
+    <rect class="box" x="838" y="362" width="240" height="190" rx="12"/>
+    <use xlink:href="#icon-firestore" x="859" y="384" width="60" height="60"/>
+    <text class="name" x="931" y="421">Firestore</text>
+    <path class="rule" d="M860 459H1056"/>
+    <text x="958" y="494" text-anchor="middle">心拍・睡眠・活動</text>
+    <text class="detail" x="958" y="523" text-anchor="middle">直近90日分</text>
+  </g>
+
+  <!-- 公開ダッシュボードと読み取り専用API -->
+  <text class="heading" x="24" y="501">閲覧者（ログイン不要）</text>
+  <g class="glyph" transform="translate(28 525)">
+    <rect width="27" height="22" rx="3"/>
+    <path d="M0 6h27"/>
+  </g>
+  <text x="64" y="544">ブラウザ</text>
+  <g class="glyph" transform="translate(171 522)">
+    <rect width="17" height="28" rx="3"/>
+    <path d="M7 24h3"/>
+  </g>
+  <text x="198" y="544">Android</text>
+  <path class="link" d="M80 561V619"/>
+  <path class="link" d="M219 561V619"/>
+  <text class="label" x="123" y="594">画面・API</text>
+  <text class="label" x="245" y="594">API</text>
+
+  <g class="node" id="hosting">
+    <rect class="box" x="24" y="622" width="248" height="98" rx="12"/>
+    <use xlink:href="#icon-firebase-hosting" x="39" y="645" width="52" height="52"/>
+    <text class="name" x="99" y="666">Firebase Hosting</text>
+    <text class="detail" x="99" y="693">health.yt8492.com</text>
+  </g>
+  <path class="link" d="M273 671H423"/>
+  <text class="label" x="349" y="657">/api/** を中継</text>
+
+  <g class="node" id="api">
+    <rect class="box runtime" x="426" y="556" width="294" height="164" rx="12"/>
+    <use xlink:href="#icon-cloud-run" x="444" y="573" width="64" height="64"/>
+    <text class="name" x="518" y="599">Cloud Run Service</text>
+    <text class="resource" x="518" y="626">healthcheck</text>
+    <path class="rule" d="M448 650H698"/>
+    <text class="role" x="573" y="692" text-anchor="middle">公開API（Ktor）</text>
+  </g>
+  <path class="link" d="M721 638H944Q958 638 958 624V555"/>
+  <text class="label" x="838" y="623">読み取り専用</text>
+
+  <!-- Official artwork, embedded to avoid external image requests.
+       https://cloud.google.com/icons (Cloud Run: Core product icons;
+       Cloud Scheduler, Firestore, Secret Manager: Legacy console icons)
+       https://firebase.google.com/brand-guidelines (Hosting product logomark) -->
+  <defs>
+    <symbol id="icon-cloud-run" viewBox="0 0 512 512" fill="none">
+      <g>
+        <rect fill="none" width="512" height="512"/>
+      </g>
+      <g>
+        <path fill="#fbbc04" d="M144.4,272c-6.4,0-12.4-3.8-14.9-10.1L55.4,75.9c-3.3-8.2.7-17.5,8.9-20.8,8.2-3.3,17.5.7,20.8,8.9l74.2,186c3.3,8.2-.7,17.5-8.9,20.8-1.9.8-3.9,1.1-5.9,1.1h-.1Z"/>
+        <g>
+          <path fill="#ea4335" d="M256,272c-6.4,0-12.4-3.8-14.9-10.1l-74.1-186c-2.6-6.6-.6-14.1,5-18.5s13.4-4.5,19.2-.4l260.1,186c7.2,5.1,8.9,15.1,3.7,22.3s-15.1,8.9-22.3,3.7L216.9,114.7l54,135.3c3.3,8.2-.7,17.5-8.9,20.8-1.9.8-4,1.1-5.9,1.1h-.1Z"/>
+        </g>
+        <path fill="#34a853" d="M127.2,256l-72,180c-3.3,8.2.7,17.5,8.9,20.8,3.1,1.2,4,1.1,5.9,1.1,6.3,0,12.4-3.8,14.9-10.1l74.4-186c.8-2,1.1-4,1.1-5.9h-33.2Z"/>
+        <path fill="#4285f4" d="M414.5,256l-197.7,141.2,54.1-135.3c.8-2,1.1-4,1.1-5.9h-33.2l-72,180c-2.6,6.6-.6,14.1,5,18.5,2.9,2.3,6.4,3.4,9.9,3.4s6.5-1,9.3-3l260.4-186c4.4-3.1,6.7-8,6.7-13h-43.6Z"/>
+      </g>
+    </symbol>
+    <symbol id="icon-cloud-scheduler" viewBox="0 0 24 24" fill="none">
+      <g>
+        <path fill="#669df6" d="M20,21a1,1,0,0,1-.7-.29l-2-2a1,1,0,0,1,1.41-1.41l2,2a1,1,0,0,1,0,1.41A1,1,0,0,1,20,21Z"/>
+        <path fill="#669df6" d="M4,21a1,1,0,0,1-.7-1.71l2-2a1,1,0,0,1,1.42,0,1,1,0,0,1,0,1.41l-2,2A1,1,0,0,1,4,21Z"/>
+        <path fill="#4285f4" d="M5.47,17.13,4.25,18.35a11.13,11.13,0,0,0,1.42,1.41l1.22-1.22Z"/>
+        <path fill="#4285f4" d="M19.73,18.31l-1-1a1.19,1.19,0,0,0-.23-.16l-1.34,1.34a1.19,1.19,0,0,0,.16.23l1,1A11.13,11.13,0,0,0,19.73,18.31Z"/>
+        <g>
+          <rect fill="none" width="24" height="24"/>
+          <g>
+            <g>
+              <path fill="#669df6" d="M12,21a9,9,0,1,1,9-9A9,9,0,0,1,12,21Zm0-2a7,7,0,1,0-7-7A7,7,0,0,0,12,19Z"/>
+              <path fill="#4285f4" d="M12,17a5,5,0,0,0,5-5,5,5,0,0,0-5-5v5L7.92,14.91A5,5,0,0,0,12,17Z"/>
+            </g>
+          </g>
+        </g>
+        <path fill="#aecbfa" d="M4,6.07a1,1,0,0,1-.71-1.71l2-2a1,1,0,0,1,1.42,0,1,1,0,0,1,0,1.41l-2,2A1,1,0,0,1,4,6.07Z"/>
+        <path fill="#aecbfa" d="M20,6.07a1,1,0,0,1-.71-.3l-2-2a1,1,0,0,1,0-1.41,1,1,0,0,1,1.42,0l2,2A1,1,0,0,1,20,6.07Z"/>
+      </g>
+    </symbol>
+    <symbol id="icon-firestore" viewBox="0 0 24 24" fill="none">
+      <g>
+        <g>
+          <g>
+            <path fill="#669df6" d="M21,13,12,9v4l9,4Zm0-7L12,2V6l9,4Z"/>
+            <polygon fill="#aecbfa" points="3 6 12 2 12 6 3 10 3 6"/>
+            <polygon fill="#aecbfa" points="3 13 12 9 12 13 3 17 3 13"/>
+            <polygon fill="#4285f4" points="12 18 15.37 16.5 19.88 18.5 12 22 12 18"/>
+          </g>
+        </g>
+      </g>
+    </symbol>
+    <symbol id="icon-secret-manager" viewBox="0 0 24 24" fill="none">
+      <g stroke="none" stroke-width="1" fill="none" fill-rule="evenodd">
+        <g transform="translate(2.000000, 6.000000)" fill="#4285F4" fill-rule="nonzero">
+          <path d="M20,9.41469125e-14 L20,11.8867925 L16.0377358,11.8867925 C15.9335312,11.8867925 15.8490566,11.8023179 15.8490566,11.6981132 L15.8490566,10.5660377 C15.8490566,10.4618331 15.9335312,10.3773585 16.0377358,10.3773585 L18.4900566,10.377 L18.4900566,1.509 L16.0377358,1.50943396 C15.9335312,1.50943396 15.8490566,1.42495939 15.8490566,1.32075472 L15.8490566,0.188679245 C15.8490566,0.0844745755 15.9335312,9.41105434e-14 16.0377358,9.41469125e-14 L20,9.41469125e-14 Z M4.309101,9.41469125e-14 C4.41330567,9.3877869e-14 4.49778024,0.0844745755 4.49778024,0.188679245 L4.49778024,1.32075472 C4.49778024,1.42495939 4.41330567,1.50943396 4.309101,1.50943396 L1.509,1.509 L1.509,10.377 L4.29245283,10.3773585 C4.3966575,10.3773585 4.48113208,10.4618331 4.48113208,10.5660377 L4.48113208,11.6981132 C4.48113208,11.8023179 4.3966575,11.8867925 4.29245283,11.8867925 L2.14050999e-13,11.8867925 L2.14050999e-13,9.41469125e-14 L4.309101,9.41469125e-14 Z M15.4271098,3.86792453 L15.4271098,5.3240566 L15.4879305,5.34852941 L16.8381494,4.87130966 L17.1179245,5.69114872 L15.7555414,6.15613208 L15.719049,6.25402331 L16.6556874,7.51437292 L15.9501676,8.02830189 L15.0378575,6.76795228 L14.9527085,6.76795228 L14.0403984,8.02830189 L13.3348786,7.51437292 L14.2593529,6.25402331 L14.2350246,6.15613208 L12.8726415,5.69114872 L13.1524166,4.87130966 L14.4904714,5.34852941 L14.5634562,5.3240566 L14.5634562,3.86792453 L15.4271098,3.86792453 Z M5.19597773,3.86792453 L5.19597773,5.30963945 L5.2567984,5.33386996 L6.60701735,4.86137515 L6.88679245,5.673097 L5.52440936,6.13347656 L5.48791696,6.23039857 L6.42455533,7.47826947 L5.71903552,7.98711003 L4.80672541,6.73923913 L4.72157647,6.73923913 L3.80926637,7.98711003 L3.10374655,7.47826947 L4.02822079,6.23039857 L4.00389252,6.13347656 L2.64150943,5.673097 L2.92128453,4.86137515 L4.25933935,5.33386996 L4.33232416,5.30963945 L4.33232416,3.86792453 L5.19597773,3.86792453 Z M10.2903173,3.86792453 L10.2903173,5.30963945 L10.351138,5.33386996 L11.701357,4.86137515 L11.9811321,5.673097 L10.618749,6.13347656 L10.5822566,6.23039857 L11.518895,7.47826947 L10.8133751,7.98711003 L9.90106504,6.73923913 L9.81591609,6.73923913 L8.90360599,7.98711003 L8.19808618,7.47826947 L9.12256042,6.23039857 L9.09823215,6.13347656 L7.73584906,5.673097 L8.01562416,4.86137515 L9.35367897,5.33386996 L9.42666378,5.30963945 L9.42666378,3.86792453 L10.2903173,3.86792453 Z" >
+          </path>
+        </g>
+      </g>
+    </symbol>
+    <symbol id="icon-firebase-hosting" viewBox="0 0 132 123" fill="none">
+      <path d="M31.6581 118.567C36.7104 120.601 42.1915 121.807 47.9467 122.008C55.7355 122.28 63.1422 120.67 69.7635 117.611C61.8234 114.491 54.6322 109.929 48.4949 104.257C44.5166 110.627 38.6325 115.658 31.6581 118.567Z" fill="#FF9100"/>
+      <path d="M48.4923 104.259C34.4827 91.302 25.9838 72.5484 26.7021 51.979C26.7254 51.311 26.7607 50.6435 26.8019 49.9762C24.2928 49.3273 21.6734 48.9313 18.9777 48.8371C15.1191 48.7024 11.3823 49.181 7.85452 50.1744C4.11472 56.7255 1.85787 64.242 1.57672 72.2932C0.851127 93.0713 13.4253 111.227 31.6556 118.569C38.63 115.66 44.5139 110.635 48.4923 104.259Z" fill="#FFC400"/>
+      <path d="M48.4937 104.258C51.7509 99.0459 53.7258 92.9348 53.9557 86.3506C54.5605 69.0316 42.9175 54.133 26.8033 49.9757C26.762 50.643 26.7268 51.3105 26.7035 51.9785C25.9852 72.5479 34.484 91.3015 48.4937 104.258Z" fill="#FF9100"/>
+      <path d="M52.1543 1.29291C42.9766 8.64534 35.7294 18.3402 31.3447 29.5084C28.8344 35.9054 27.2569 42.7768 26.7964 49.9798C42.9106 54.1372 54.5536 69.0358 53.9488 86.3548C53.7189 92.939 51.7382 99.044 48.4868 104.263C54.6239 109.941 61.8153 114.497 69.7555 117.616C85.693 110.249 97.0006 94.3967 97.6554 75.6462C98.0796 63.4978 93.4121 52.6704 86.8167 43.5311C79.8515 33.8654 52.1543 1.29291 52.1543 1.29291Z" fill="#DD2C00"/>
+      <g filter="url(#hosting-shadow)">
+        <circle cx="100" cy="90" r="30" fill="white"/>
+        <path d="M100 75C91.72 75 85 81.72 85 90C85 98.28 91.72 105 100 105C108.28 105 115 98.28 115 90C115 81.72 108.28 75 100 75ZM98.5 101.895C92.575 101.16 88 96.12 88 90C88 89.07 88.12 88.185 88.315 87.315L95.5 94.5V96C95.5 97.65 96.85 99 98.5 99V101.895ZM108.85 98.085C108.46 96.87 107.35 96 106 96H104.5V91.5C104.5 90.675 103.825 90 103 90H94V87H97C97.825 87 98.5 86.325 98.5 85.5V82.5H101.5C103.15 82.5 104.5 81.15 104.5 79.5V78.885C108.895 80.67 112 84.975 112 90C112 93.12 110.8 95.955 108.85 98.085Z" fill="#1F1F1F"/>
+      </g>
+      <defs>
+        <filter id="hosting-shadow" x="68" y="58.6704" width="64" height="64" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+          <feFlood flood-opacity="0" result="BackgroundImageFix"/>
+          <feColorMatrix in="SourceAlpha" type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 127 0" result="hardAlpha"/>
+          <feOffset dy="0.670408"/>
+          <feGaussianBlur stdDeviation="1"/>
+          <feComposite in2="hardAlpha" operator="out"/>
+          <feColorMatrix type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0.3 0"/>
+          <feBlend mode="normal" in2="BackgroundImageFix" result="effect1_dropShadow_47_3685"/>
+          <feBlend mode="normal" in="SourceGraphic" in2="effect1_dropShadow_47_3685" result="shape"/>
+        </filter>
+      </defs>
+    </symbol>
+  </defs>
+</svg>

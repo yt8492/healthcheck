@@ -1,6 +1,8 @@
 # クラウド運用
 
-既存Firestore Native DBと同じリージョンに、心拍・睡眠・活動のダッシュボード・読み取りAPIと定期同期を配置する。心拍は1分の平均・最小・最大と日時、睡眠は開始・終了・時間・段階・覚醒を公開する。同期状態は指標別に返す。日別生体指標は今後の追加対象。活動は歩数・距離・総消費カロリー・アクティブゾーン時間と日時・日別合計を公開する。
+ダッシュボードはFirebase Hostingから配信する。読み取りAPIと定期同期は、Firestore Native DBと同じリージョンのCloud Runで実行する。[構成図](../README.md#アーキテクチャ)に、Google Health APIから取得したデータを保存し、公開するまでの流れを示す。
+
+心拍は1分の平均・最小・最大と日時、睡眠は開始・終了・時間・段階・覚醒を公開する。同期状態は指標別に返す。日別生体指標は今後の追加対象。活動は歩数・距離・総消費カロリー・アクティブゾーン時間と日時・日別合計を公開する。
 
 ## 構成と権限
 
@@ -22,6 +24,42 @@
 | `healthcheck-build` | ビルドソースBucketの`roles/storage.objectViewer`、対象Repositoryの`roles/artifactregistry.writer`、プロジェクトの`roles/logging.logWriter` |
 
 サービスアカウントの鍵ファイルは作らない。Firestoreのクライアント用ルールは`infra/firestore.rules`と同じ、全読み書き拒否であることを公開前に確認する。サーバーはIAMでアクセスする。`seriesHourly.points`、`sleepSessions.stages`、`activityHourly/<metric>/hours`の`points`、`heartDisplayHourly.totals/fiveMinutes`と`heartDisplayDaily.totals`のインデックスを無効化して書き込み・容量を抑える。SchedulerにJobの設定変更・Secret参照・Firestore操作の権限は与えない。
+
+## OAuth認証情報の保存と利用
+
+本人がGoogleアカウントで健康データの読み取りを許可するのは、初回の連携時と再連携時だけ。定期同期では、Cloud Run JobがSecret Managerの認証情報を使ってアクセストークンを取得する。
+
+```mermaid
+sequenceDiagram
+    accTitle: 本人のGoogleアカウントとの連携と同期時のトークン取得
+    participant PC as 本人のPC
+    participant OAuth as Google OAuth 2.0
+    participant Health as Google Health API
+    participant Job as Cloud Run Job
+    participant Secret as Secret Manager
+
+    Note over PC,Secret: 初回の連携・再連携
+    PC->>OAuth: ブラウザで読み取りを許可
+    OAuth-->>PC: 認可コード
+    PC->>OAuth: 認可コードを送信（PKCE）
+    OAuth-->>PC: アクセストークンと<br/>リフレッシュトークン
+    PC->>Health: getIdentityで連携を確認
+    Health-->>PC: 本人の識別子
+    PC->>PC: 認証情報をファイルに保存
+    PC->>Secret: 初回デプロイまたは再連携時に認証情報を登録
+
+    Note over PC,Secret: 定期同期（15分ごと）
+    Job->>Secret: versions/latest を参照
+    Secret-->>Job: クライアント情報と<br/>リフレッシュトークン
+    Job->>OAuth: リフレッシュトークンを送信
+    OAuth-->>Job: アクセストークン
+    Job->>Health: アクセストークンで照会
+    Health-->>Job: 心拍・睡眠・活動
+```
+
+[`npm run connect`](../README.md#本人のデータを接続する)で連携に成功すると、本人のPCに`.local/google-health-tokens.json`ができる。[保存する項目](../backend/src/main/kotlin/healthcheck/sync/Credentials.kt)はクライアントID、クライアントシークレット、リフレッシュトークン、許可されたスコープ、連携日時。ファイルの権限は`0600`で、Gitの管理対象から外している。
+
+初回は`cloud:deploy`、[再連携時](#停止再開oauth再接続)は`cloud:credentials`でこのファイルをSecret Managerに登録する。アクセストークンとGoogle Healthの本人識別子は処理中だけ使い、ファイルやSecret Manager、Firestoreには保存しない。
 
 ## 初回公開・再デプロイ
 

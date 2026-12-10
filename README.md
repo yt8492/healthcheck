@@ -2,6 +2,14 @@
 
 Google Health APIから本人の心拍・睡眠・活動を取得し、Firestoreに90日保存する公開APIとダッシュボード。心拍は1分の平均・最小・最大から7日・30日・90日までの集計と表示、睡眠はセッション・段階・覚醒と最大90日の表示に対応しています。Cloud Runと15分ごとの定期同期を利用します。活動は歩数・距離・総消費カロリー・アクティブゾーン時間の1分値と最大90日の集計に対応します。日別生体指標は今後追加します。
 
+## アーキテクチャ
+
+バックエンドは東京リージョン（`asia-northeast1`）のCloud Runで動きます。同期ジョブ `healthcheck-sync` と公開API `healthcheck` は同じコンテナイメージを使い、[実行コマンドとサービスアカウント](docs/cloud-operations.md#構成と権限)を分けています。
+
+![Cloud Run JobがSecret Managerの認証情報でGoogle Health APIから健康データを取得し、Firestoreに保存。WebとAndroidはFirebase Hosting経由でCloud Run Serviceの公開APIにアクセスする。](docs/architecture.svg)
+
+Secret Managerから本人の[OAuth認証情報](docs/cloud-operations.md#oauth認証情報の保存と利用)を読み取るのは同期ジョブだけです。**公開APIはログイン不要**で、誰でもWebやAndroidから本人の記録を閲覧できます。公開APIはFirestoreに保存したデータを返すため、閲覧のたびにGoogle Health APIを呼び出すことはありません。
+
 ## Kotlinプロジェクトの構成
 
 リポジトリ直下のGradleプロジェクトを開きます。WebとAndroidで画面とAPIクライアントを共有し、バックエンドを含む全モジュールで公開APIの型を共有します。
