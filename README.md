@@ -250,7 +250,7 @@ npm run test:emulator
 # 起動済みEmulatorを使う場合
 GOOGLE_CLOUD_PROJECT=demo-healthcheck FIRESTORE_EMULATOR_HOST=127.0.0.1:8080 npm run test:integration
 # 先にEmulatorを起動。テスト用データを投入して画面を確認する
-npx playwright install chromium
+npx playwright install chromium webkit
 npm run test:e2e
 npm run build
 GOOGLE_CLOUD_PROJECT=demo-healthcheck FIRESTORE_EMULATOR_HOST=127.0.0.1:8080 PORT=3001 npm start
@@ -272,7 +272,7 @@ GOOGLE_CLOUD_PROJECT=demo-healthcheck FIRESTORE_EMULATOR_HOST=127.0.0.1:8080 POR
 
 日本語にはNoto Sans JPの可変フォントを同梱しています。通常・中太・太字のフォント登録を完了してから画面を表示し、フォント取得失敗時は再読み込みを案内します。フォント本体とOFLライセンスは`frontend/src/commonMain/composeResources`にあります。表示に使う日本語を外部フォントサービスから取得する必要はありません。読み上げ向けの追加対応は対象外です。
 
-Kotlinのテストは期間境界・URL互換・欠損・睡眠集計・APIページングを検証します。Playwrightではビルド済みのWasmを使い、デスクトップとモバイル幅で期間変更・履歴・入力・グラフ・再試行・フォント読み込みを検証します。
+Kotlinのテストは期間境界・URL互換・欠損・睡眠集計・APIページングを検証します。Playwrightではビルド済みのWasmを使い、デスクトップとモバイル幅で期間変更・履歴・入力・グラフ・再試行・フォント読み込みを検証します。iPhoneを想定したWebKitでも、起動時と心拍への移動後にボタンが画面に描画されているかをスクリーンショットで確認します。
 
 実データによる値・時刻の照合は本人のOAuth接続とFirestore準備後に行います。Emulatorでの合格は、Google Health APIで本人のデータが取得できることの証明とは区別します。
 

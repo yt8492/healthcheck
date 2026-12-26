@@ -66,3 +66,16 @@ kotlin {
 compose.resources {
     packageOfResClass = "healthcheck.resources"
 }
+
+// Safari 27.2 corrupts float arguments on JS tail calls from Kotlin/Wasm into Skia.
+// Keep a JS frame even after minification. https://youtrack.jetbrains.com/issue/CMP-10986
+tasks.withType<Copy>().matching { it.name == "processSkikoRuntimeForKWasm" }.configureEach {
+    doLast {
+        val skiko = destinationDir.resolve("skiko.mjs")
+        val source = skiko.readText()
+        val forwarder = Regex("""=> (\(\w+ = loadedWasm\._\["\w+"\]\)\(\.\.\.a\))""")
+        val patched = forwarder.replace(source, "=> { try { return $1 } finally {} }")
+        check(patched != source) { "Skiko forwarders changed. Revisit the Safari 27.2 workaround (CMP-10986)." }
+        skiko.writeText(patched)
+    }
+}
